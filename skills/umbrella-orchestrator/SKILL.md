@@ -270,6 +270,12 @@ ok = m and (latest_sha.startswith(m.group(1)) or m.group(1).startswith(latest_sh
 - 判定を含む**最後の**レビューが「承認」
 - その対象HEAD が PR の最新コミットと前方一致（古いHEADへの承認でマージしない）
 - implementer が `working` でない
+- **PR が Draft でない**（`gh pr view <PR番号> --json isDraft`。Draft の PR は `gh pr merge` できず、CI も
+  回っていないものとして扱う）。承認などほかの条件が揃っているのに Draft なら、push の途中かもしれないので
+  まず孫の状態を見る。`working` なら待つ。そうでなければ、§5「AI間送信手順」で孫の implementer に
+  「push し終えているなら PR #<番号> を Ready に戻してほしい」と1通だけ頼む（司令官は自分で `gh pr ready` を
+  打たない）。送れなければ `PushNotification` で人間に知らせる。同じ PR・同じ HEAD で再送しない。
+  Ready に戻ったら、CI を含めて条件を最初から確認し直す
 - **base がこのリポジトリの既定ブランチでない**（`gh repo view --json defaultBranchRef
   -q .defaultBranchRef.name` で既定ブランチ名を取得し、`gh pr view <PR番号>
   --json baseRefName` の base と突合する。`main`/`master` に固定した文字列比較では
@@ -298,15 +304,30 @@ gh pr checks <PR番号> [-R <owner/name>] --json name,bucket,link              #
 - `--required` は、base ブランチに必須チェックの設定が無いと `no required checks reported` で**失敗と同じ
   終了コード（1）**を返す。傘ブランチ向きの孫 PR は、傘ブランチに保護が無く必須チェックが無いのがふつう。
   終了コードで赤と読まず、出力が `no required checks` なら必須ではなく**全チェック**（2行目のコマンド）で読む
+- **PR が Draft なら、CI はまだ回っていないものとして扱う**（`gh pr view <PR番号> [-R <owner/name>] --json
+  isDraft`）。check が何であっても green と読まない（`fail` / `cancel` があれば赤なのは変わらない）。
+  PR は Draft で立てて、レビューを頼む直前に Ready にする（`pr-review-loop`「PR の Draft と Ready」）
+- **Ready にした直後は、Ready の後に作られた実行が見えるまで「実行中」として待つ**（Draft の間の
+  check が残っていて、先に読むと古い結果になる）。Ready の時刻は次で取り、check の `startedAt`
+  （`--json name,bucket,startedAt`）と比べる:
+  `gh api repos/<owner>/<name>/issues/<PR番号>/timeline --paginate --jq '.[] | select(.event=="ready_for_review") | .created_at'`
+  （最後の行を使う）。何も出なければ最初から Ready の PR なので、この項は対象外。PR の head の
+  ワークフローに `ready_for_review` が1つも無いリポは Ready で新しい実行が作られないので、待たずに
+  現HEADの check を読む。外部の CI などで判断できないときは「実行中」として扱い、数分たっても
+  現れなければ、マージせず人間に1行知らせる
 - 読み方: `bucket` に `fail` / `cancel` が1つでもあれば**赤**。`pending` が1つでもあれば**実行中**。
-  すべて `pass` / `skipping` なら **green**。PR のコミットから間もなくチェックが0件のときは**実行中**
+  すべて `pass` / `skipping` で、**`pass` が1つ以上あれば green**。**全部 `skipping` で `pass` が1つも
+  無ければ green と読まない**（Draft の間に飛ばされた実行は `skipping` で残る。まだ CI を通っていない）。
+  Ready で、上の項の待ちも終わっているのに全部 `skipping` のままなら、マージせず人間に1行知らせる。
+  PR のコミットから間もなくチェックが0件のときは**実行中**
   として待つ。0件が続き、リポに CI の設定（`.github/workflows/` や `.circleci/` など）が**無い**なら、
   CI の無いリポなのでこの条件は対象外にする（あるのに0件が続くなら、マージせず人間に1行知らせる）
 - **green** → マージする（§3.6 手順3）
 - **実行中** → マージしない。**バックグラウンドで見張る**。使える手段で:
   `gh pr checks <PR番号> --watch --required`（必須が無ければ `--required` を外す）を
   `run_in_background` で走らせて終了で呼び戻される、`Monitor`、または `/autopilot` の巡回に任せる、のどれでもよい
-  （巡回は30分おき。待ちを縮めるには前の2つ）。**見張っているあいだ司令官は止まらず、次の孫を進める**（§3.5
+  （巡回は30分おき。待ちを縮めるには前の2つ）。`--watch` は新しい実行が現れる前には `skipping` だけを見て
+  すぐ終わることがあるので、呼び戻されたら上の読み方で読み直す。**見張っているあいだ司令官は止まらず、次の孫を進める**（§3.5
   「依存の無い孫を先に進める」）。計画書の状況は `⏳ CI待ち (PR #XX)`。green になったら、承認の対象HEAD が
   まだ最新と前方一致していること、人間が「待て」と言っていないことを確認し直してからマージする
 - **赤** → マージしない。孫の実装AI に戻す（下）。計画書の状況は `🔄 実装中`（備考に「CI赤で差し戻し」）に戻す
@@ -314,7 +335,8 @@ gh pr checks <PR番号> [-R <owner/name>] --json name,bucket,link              #
 **赤を孫に戻す**: §5「AI間送信手順（二段構え）」で、孫の implementer に次の趣旨を1通送る。「PR #<番号> は
 承認済みだが、HEAD <短縮SHA> の CI が赤い（チェック名: <name>、<link>）。原因を調べて修正し、
 `/pr-review-loop` を新しいサイクルとして回してほしい。承認されたら司令官へ再び報告する」。本文に
-ログを貼らない（孫が `gh` で見る）。孫が修正して push すると承認の対象HEAD は古くなるので、再レビューの承認を
+ログを貼らない（孫が `gh` で見る）。孫の修正の push は `pr-review-loop`「PR の Draft と Ready」に従う
+（まとめて1回で push する。分けるなら Draft に戻してから）。孫が修正して push すると承認の対象HEAD は古くなるので、再レビューの承認を
 待つ（§3.6 手順3）。孫の implementer が既に終わって張り付いていれば、到達確認は「working になること」を
 条件にしない（§5）。送れなければ `PushNotification` で人間に知らせる。同じ PR・同じ HEAD で再送しない
 
@@ -492,9 +514,12 @@ gh pr view <PR番号> -R <owner/name> --json baseRefName,reviews,commits
 
      ## 実装完了後の流れ（必須）
      実装が完了したら、以下を**自律的に**実行してください:
-     1. PRを作成する。**PRの向き先は必ず <傘ブランチ> にすること。main には絶対に出さない。**
-     2. /pr-review-loop を起動する（PRがない場合は自動で作成し、そのままレビューを開始する）
-     3. レビュー指摘があれば修正し、承認されるまで繰り返す
+     1. PRを `gh pr create --draft` で Draft として作成する。**PRの向き先は必ず <傘ブランチ> にすること。main には絶対に出さない。**
+     2. /pr-review-loop を起動する（PRがない場合は Draft で作成し、そのままレビューを開始する）。
+        レビューを頼む直前に `gh pr ready` で Ready にする
+     3. レビュー指摘があれば修正し、承認されるまで繰り返す。修正は1ラウンド分をまとめて1回で push する
+        （分けるなら先に `gh pr ready --undo` で Draft に戻し、push し終えてから `gh pr ready`。
+        詳細は pr-review-loop「PR の Draft と Ready」）
      4. **承認されてもマージしない。** `/pr-review-loop` の手順にマージへ進む記述があっても
         実行しない（孫が人間のフィードバック前に勝手にマージするのを防ぐため。マージは傘の司令官が行う）
      5. （Herdr あり・司令官が宛先を埋め込んだときだけ）最終報告を書き終えたら、最後の行動として
@@ -607,11 +632,14 @@ gh pr view <PR番号> -R <owner/name> --json baseRefName,reviews,commits
 
    ## 実装完了後の流れ（必須）
    実装が完了したら、以下を**自律的に**実行してください:
-   1. PRを作成する。**PRの向き先は <既定ブランチ>（このリポの既定ブランチ）。**
+   1. PRを `gh pr create --draft` で Draft として作成する。**PRの向き先は <既定ブランチ>（このリポの既定ブランチ）。**
       PR 本文に、傘の計画書（<傘のリポ名> の <計画書のパス>）と、関係する傘側の PR への
       リンクを書く（複数リポにまたがる作業の継ぎ目）
-   2. /pr-review-loop を起動する（PRがない場合は自動で作成し、そのままレビューを開始する）
-   3. レビュー指摘があれば修正し、承認されるまで繰り返す
+   2. /pr-review-loop を起動する（PRがない場合は Draft で作成し、そのままレビューを開始する）。
+      レビューを頼む直前に `gh pr ready` で Ready にする
+   3. レビュー指摘があれば修正し、承認されるまで繰り返す。修正は1ラウンド分をまとめて1回で push する
+      （分けるなら先に `gh pr ready --undo` で Draft に戻し、push し終えてから `gh pr ready`。
+      詳細は pr-review-loop「PR の Draft と Ready」）
    4. 承認後のマージは `/pr-review-loop` の手順（Phase 7 手順5）に従う。base が既定ブランチなので、
       そのリポが既定ブランチへのマージを宣言していなければマージせず、人間に「承認済みです。マージしてください」と
       依頼して止まる。宣言があれば、手順の条件を確かめたうえで `/pr-review-loop` がマージする。
@@ -912,6 +940,7 @@ gh pr view <PR番号> -R <owner/name> --json baseRefName,reviews,commits
      - base: `<ベースブランチ>`、head: `<傘ブランチ名>`（ベースブランチは傘ブランチが追跡するリモートブランチから判定。`main`/`master` 等リポジトリごとに異なる）
      - 変更概要（孫PR番号、変更ファイル数、テスト結果）
      - reviewer ペイン ID
+     - 最終 PR も Draft で立て、レビューを頼む直前に Ready にすること（`pr-review-loop`「PR の Draft と Ready」）
      - PR説明文の作法（対象リポジトリの `docs/design/` にある「プルリクエストの作法」文書を
        参照させる指示。DOC-ID は対象リポジトリごとに異なるため、文書名で指示する）
 
@@ -919,7 +948,7 @@ gh pr view <PR番号> -R <owner/name> --json baseRefName,reviews,commits
 
    **推奨フォーマット（フォールバック時）**:
    ```
-   herdr agent prompt <implementer-id> "最終PRを作成してください。base:<ベースブランチ> head:<傘ブランチ>。完了したらpr-review-loopを起動。reviewerは<reviewer-id>。計画書 docs/planning/DOC-XXXX_計画.md も参照。" --wait --timeout 10000
+   herdr agent prompt <implementer-id> "最終PRをDraftで作成してください（Readyはレビュー依頼の直前。pr-review-loop「PR の Draft と Ready」）。base:<ベースブランチ> head:<傘ブランチ>。完了したらpr-review-loopを起動。reviewerは<reviewer-id>。計画書 docs/planning/DOC-XXXX_計画.md も参照。" --wait --timeout 10000
    ```
 
 4. **implementer の起動を確認**
@@ -1057,7 +1086,7 @@ main へのマージは人間が手動で行う（そのリポが既定ブラン
       そのworkspaceのimplementer / reviewer にエージェントがいなければ §3.4 手順2 の
         とおり `ocw agent` で起動してから、implementerに送信:
         送信は §5「AI間送信手順（二段構え）」に従う（フォールバックは
-        herdr agent prompt <impl-pane-id> "最終PRを作成。base:main head:<傘ブランチ>。pr-review-loop起動。reviewerは<同workspaceのreviewer>。mainマージは pr-review-loop の手順に従う（宣言が無ければ人間手動）。計画書 <計画書の絶対パス> 参照。" --wait --timeout 10000）
+        herdr agent prompt <impl-pane-id> "最終PRをDraftで作成（Readyはレビュー依頼の直前。pr-review-loop「PR の Draft と Ready」）。base:main head:<傘ブランチ>。pr-review-loop起動。reviewerは<同workspaceのreviewer>。mainマージは pr-review-loop の手順に従う（宣言が無ければ人間手動）。計画書 <計画書の絶対パス> 参照。" --wait --timeout 10000）
         このimplementerは以前に作業を終えている可能性があり、フォーカスされて
         いなければ done のまま張り付くので、到達確認では「working になること」を
         条件にしない（§5 の到達確認に従う）
@@ -1148,7 +1177,7 @@ main へのマージは人間が手動で行う（そのリポが既定ブラン
 2. 計画書の進捗テーブルでその孫がすでに ✅ なら何もしない（巡回が先に処理済み）。
    `gh pr list --head <孫ブランチ名> --state merged` で既にマージ済みなら、手順4へ進む
 3. **承認済みの孫 PR をマージする。** §2.4 の条件（最後の判定が承認・対象HEAD が最新と前方
-   一致・implementer が `working` でない・base が既定ブランチでなく計画書の傘ブランチ・人間が
+   一致・implementer が `working` でない・PR が Draft でない・base が既定ブランチでなく計画書の傘ブランチ・人間が
    「マージを待て」と言っていない・対象HEAD の必須チェックが green）を**すべて**満たしたときだけ、
    次を実行する。CI がまだ実行中なら §2.4「CI の確認」のとおりバックグラウンドで見張り（状況は
    `⏳ CI待ち`）、**待たずに手順4の次の孫の spawn 判断だけ先に済ませる**。CI が赤なら孫に戻す:

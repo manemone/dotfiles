@@ -53,6 +53,8 @@ herdr integration status
 gh pr view --json number,url
 ```
 
+- 現在のブランチに PR がまだ無ければ、「PR の Draft と Ready」に従って Draft で作る。
+
 ## Phase 0: reviewerペインの特定
 
 推測するな。neighborsや位置レイアウトを使うな。
@@ -220,6 +222,30 @@ HTTP 404（ファイルが無い）は宣言なし。取得に失敗した（権
 （`gh pr diff <PR> --name-only`）のどれかが当たるときだけ、`UI_REVIEW=on` とする。
 入口ファイルが無い・`screen_paths` が無い場合も `UI_REVIEW=off`（失敗にしない）。
 画面を触らない PR は `off` のままで、`ui-review` スキルは回らない。
+
+## PR の Draft と Ready（正典）
+
+PR を作る・push する側の運用は、この節が正典である（`umbrella-orchestrator` などはここを参照する）。
+**PR は Draft で立て、レビューを頼む直前に Ready にする。** GitHub Actions の分数を節約するためで、
+Draft の間のジョブを飛ばす CI の設定では、Ready にして初めて CI が回る（理由と CI 側の約束は計画書
+[DOC-2611300419](../../docs/planning/DOC-2611300419_ci-minutes-budget_計画.md) の背景2・設計0）。
+**運用はリポを問わず同じ**（Draft を飛ばす設定が無いリポや public のリポでも分岐しない）。
+
+- **作る**: 現在のブランチに PR がまだ無ければ `gh pr create --draft`（base などは起動時の指示と
+  リポの規約に従う。本文は Phase 1.5 手順6の点検を通す）。すでに Ready の PR は、そのまま使ってよい
+- **Ready にする**: 実装を push しきってから、**レビューを頼む直前**（Phase 2 Step 3 の送信の直前）に
+  `gh pr ready <PR番号>`。承認の前に CI の green を見るリポ（`CI_GATE=before`。宣言なしを含む）があるので、
+  レビュー中は Ready のままにする。人間がその PR を Draft のままにするよう言っていれば Ready にせず、
+  レビューを頼む前に人間に確認する
+- **修正を push する**: レビュー指摘の修正は、**1ラウンド分をコミットしてから1回で push する**
+  （コミットは分けてよい。Ready の PR は push のたびに CI が回る）。複数回に分けて push するなら、
+  **先に `gh pr ready <PR番号> --undo` で Draft に戻し**、push し終えてから `gh pr ready <PR番号>` で戻す。
+  CI の失敗の修正や、承認後に依頼された修正の push も同じ
+- **再レビューを頼む直前**にも、Draft でないことを `gh pr view <PR番号> --json isDraft` で確認する
+  （Draft に戻したままだと CI が回らない）
+
+CI の読み方（Draft の PR・`skipping` だけの check・Ready にした直後）は `umbrella-orchestrator/SKILL.md`
+§2.4「CI の確認」が正典で、承認の前の確認にもマージの前の確認にも同じ読み方を使う。
 
 ## Phase 1: コンテキスト収集
 
@@ -815,7 +841,10 @@ production code / 実行スクリプト / runtime config / 依存 / build設定 
   full suite を再実行する必要はない。** ただし証拠には強さの差がある。強い順に:
 
   1. **CI が現HEADで green。** CI は現HEADのツリーそのものを取得して実行するため、
-     SHA が一致すれば「そのツリーがテストされた」ことまで保証される。**これだけが独立した証拠**
+     SHA が一致すれば「そのツリーがテストされた」ことまで保証される。**これだけが独立した証拠**。
+     ただし、PR が Draft（`gh pr view <PR> --json isDraft`）なら CI はまだ回っていないものとして扱う。
+     check が全部 `skipping` で `pass` が1つも無いときも green ではない（Draft の間に飛ばされた実行は
+     `skipping` で残る）。Ready にした直後で、その後の実行がまだ見えないときは「実行中」
   2. **実装者が現HEADで実行し、GitHubコメントにSHA付きで結果を記録している。** 自己申告であり、
      実行環境も実装者のローカルである。内容の妥当性（コマンド・examples数・failures数）は読む
   3. **pre-commit フックが現HEADのコミット作成時に full suite を実行している。** 2と同じく
@@ -1040,6 +1069,8 @@ herdr pane get "$REVIEWER_PANE" | python3 -c "import json,sys; d=json.load(sys.s
 ### Step 3: 依頼を送信
 
 レビュワーが `idle` または `done`（どちらも待機状態）であることを確認した上で、依頼を送信する。
+**送信の直前に、PR が Draft なら Ready にする**（「PR の Draft と Ready」。対象HEAD まで push 済みであることを
+先に確認する）。
 
 **送信は `umbrella-orchestrator/SKILL.md` §5「AI間送信手順（二段構え）」に従う**
 （正典はそちらにあり、本スキルは参照するだけで全文をコピーしない。背景・実測は
@@ -1372,7 +1403,8 @@ git commit -m "fix: <修正内容の要約>
 トレーラの書式が決まっている場合はそれに従い、決まっていなければトレーラを省略してよい
 （例: Claude Code なら `Co-Authored-By: Claude <noreply@anthropic.com>`）。
 
-6. 通常プッシュ（force push禁止）:
+6. 通常プッシュ（force push禁止）。**このラウンドの修正を全部コミットしてから1回で push する。**
+   分けて push するなら、先に Draft に戻す（「PR の Draft と Ready」）:
 
 ```bash
 git push origin HEAD
@@ -1420,7 +1452,8 @@ command -v ocw-meter >/dev/null && ocw-meter event phase.end --phase reply --sou
 command -v ocw-meter >/dev/null && ocw-meter event phase.start --phase rereview_request --source pr-review-loop --round "$ROUND" || true
 ```
 
-4. 先に下の「レビュワーの会話を新しくする」を実行する。**送信は次の2経路のどちらか一方だけ**:
+4. PR が Draft でないことを確認する（Draft なら、push し終えていることを確認して Ready にする。
+   「PR の Draft と Ready」）。そのうえで、下の「レビュワーの会話を新しくする」を実行する。**送信は次の2経路のどちらか一方だけ**:
    - 起動し直せた → 送信はその節の手順4で済んでいる。**ここでの送信はしない**（二重送信になる）。
      手順5へ進む
    - 起動し直さなかった（`/exit` で消えなかった等）→ 以下の**最小限の**再レビュー依頼を送信する
@@ -1544,7 +1577,8 @@ herdr agent prompt "$REVIEWER_PANE" "以下を読んでPRレビューを実行�
    「CI が現HEADで赤でないこと」と、レビュワーが承認文に書いた CI の状態の確認に置き換わる**
    （full-suite 保証はマージ前の司令官の確認が担う）。`CI_SCOPE=narrowed` のときの CI の green は
    絞った範囲の green であり、承認文もそう書かれていることを確認する。
-4. CIの状態を確認する。`CI_GATE=before`（宣言なしを含む）なら**パスしていること**。
+4. CIの状態を確認する（読み方は `umbrella-orchestrator/SKILL.md` §2.4「CI の確認」。Draft の PR や
+   `skipping` だけの check は green ではない）。`CI_GATE=before`（宣言なしを含む）なら**パスしていること**。
    `CI_GATE=after` なら、**赤でないことだけ**確認し、実行中・未着手なら待たずに5へ進む
    （待つと、承認から司令官への報告までが CI の時間だけ遅れる）。赤なら承認が誤りだったので
    報告に進まず、承認したレビュワーに知らせて Phase 5 へ戻る。
@@ -1587,6 +1621,8 @@ herdr agent prompt "$REVIEWER_PANE" "以下を読んでPRレビューを実行�
 6. 人間がその PR について「マージを待て」と言っていない（この会話で言われた場合に加え、司令官経由で伝えられた場合も同じ）
 7. PR の変更ファイルに `.claude/pr-review.yml` が含まれない（`gh pr diff <PR番号> --name-only` で確認。
    宣言やレビューの設定を自分で書き換えた PR を、自分の承認だけで入れないため。含まれるときは人間がマージする）
+8. PR が Draft でない（`gh pr view <PR番号> --json isDraft`）。Draft なら、自分の push の途中でないかを
+   確認し、Ready に戻さずマージもしないで、人間に伝えて止まる（人間が止めるために Draft に戻した場合がある）
 
 手順4を通った時点で CI は green のはずだが、マージの直前にもう一度 5 を確かめる。
 
