@@ -227,8 +227,8 @@ HTTP 404（ファイルが無い）は宣言なし。取得に失敗した（権
 
 PR を作る・push する側の運用は、この節が正典である（`umbrella-orchestrator` などはここを参照する）。
 **PR は Draft で立て、レビューを頼む直前に Ready にする。** GitHub Actions の分数を節約するためで、
-Draft の間のジョブを飛ばす CI の設定では、Ready にして初めて CI が回る（理由と CI 側の約束は計画書
-[DOC-2611300419](../../docs/planning/DOC-2611300419_ci-minutes-budget_計画.md) の背景2・設計0）。
+Draft の間のジョブを飛ばす CI の設定では、Ready にして初めて CI が回る（理由と CI 側の約束は ADR
+[DOC-2611300426](../../docs/adr/DOC-2611300426_ci-minutes-budget.md) の §3）。
 **運用はリポを問わず同じ**（Draft を飛ばす設定が無いリポや public のリポでも分岐しない）。
 
 - **作る**: 現在のブランチに PR がまだ無ければ `gh pr create --draft`（base などは起動時の指示と

@@ -37,11 +37,11 @@
 
 | 孫 | リポ | ブランチ | 内容 | 状況 |
 |---|---|---|---|---|
-| 1 | dotfiles | `cmb-01-ci-template` | CI の雛形に Draft のスキップ・`concurrency`・`timeout-minutes`・中身が同じ main への push のスキップ・ドキュメントだけの変更のスキップを入れる。ADR を書く | 🔄 実装中 |
+| 1 | dotfiles | `cmb-01-ci-template` | CI の雛形に Draft のスキップ・`concurrency`・`timeout-minutes`・中身が同じ main への push のスキップ・ドキュメントだけの変更のスキップを入れる。ADR を書く | ✅ PR #258 マージ済 |
 | 2 | dotfiles | `cmb-02-draft-flow` | `pr-review-loop`・`umbrella-orchestrator` に Draft で立てて Ready にする運用・まとめて push する運用・Draft の CI の読み方を書く | ✅ PR #257 マージ済 |
-| 3 | リポA | `cmb-03-ci-budget` | 雛形と同じ変更を当て、傘ブランチ向けの PR では重いテストとその準備を飛ばす（依存: 孫1） | ⬜ 待機中 |
-| 4 | リポB | `cmb-04-ci-budget` | 雛形と同じ変更を当て、ドキュメントだけの変更ではドキュメントのチェックだけ回す（依存: 孫1） | ⬜ 待機中 |
-| 5 | リポC | `cmb-05-ci-budget` | 雛形と同じ変更を当てる（依存: 孫1） | ⬜ 待機中 |
+| 3 | リポA | `cmb-03-ci-budget` | 雛形と同じ変更を当て、傘ブランチ向けの PR では重いテストとその準備を飛ばす（依存: 孫1） | 🔄 実装中 |
+| 4 | リポB | `cmb-04-ci-budget` | 雛形と同じ変更を当て、ドキュメントだけの変更ではドキュメントのチェックだけ回す（依存: 孫1） | 🔄 実装中 |
+| 5 | リポC | `cmb-05-ci-budget` | 雛形と同じ変更を当てる（依存: 孫1） | 🔄 実装中 |
 | 6 | リポD | `cmb-06-ci-budget` | 雛形と同じ変更を当てる（依存: 孫1） | ⬜ 待機中 |
 | 7 | リポE | `cmb-07-ci-budget` | 雛形と同じ変更を当てる（依存: 孫1） | ⬜ 待機中 |
 | 8 | リポA | `cmb-08-prepush-nice` | 手元の push の段のテストを `nice`・`ionice`・プロセス数の上限つきにする。上限は学習が止まっているときに測る（依存: 孫3） | ⬜ 待機中 |
@@ -326,6 +326,10 @@ GitHub API で、リポA〜E の 2026-10-01〜2026-11-30 の全実行を日ご�
 - 2026-11-30: 孫2 の PR #257 を HEAD 5c70518 の承認と CI の green を確かめて司令官がマージした。傘で `pre-commit run --all-files`・
   `doc-id verify` が通った。理由の参照先はこの計画書（`skills/pr-review-loop/SKILL.md` の Draft の節）。孫1 の ADR がマージされたら
   司令官が ADR へ差し替える（設計2 の最後の項）。孫2 のワークツリーとブランチはマージの時点で既に無く、Herdr のワークスペースだけ閉じた
+- 2026-11-30: 孫1 の PR #258 を HEAD 45c26a2 の承認と CI の green を確かめて司令官がマージした。傘で `pre-commit run --all-files`・
+  `tests/template_smoke.sh`・`tests/ci_gate_test.sh`・`doc-id verify` が通った。ADR は DOC-2611300426。
+  `skills/pr-review-loop/SKILL.md` の Draft の節の参照先を、この計画書から ADR へ差し替えた。孫3〜5 を spawn した
+  （同時3本まで。孫6・7 は空きができたら）
 
 ## 孫1用プロンプト:
 
