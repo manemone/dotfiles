@@ -354,6 +354,11 @@ PYEOF
       fail "ci.yml が有効な YAML である"
       cat "$log_file" >&2
     fi
+    if [ -f "$sbx/.github/ci/decide-heavy-steps.sh" ]; then
+      pass "ci.yml が呼ぶ判定スクリプトが生成されている"
+    else
+      fail "ci.yml が呼ぶ判定スクリプトが生成されている"
+    fi
   fi
 
   assert_ruby_defaults "$sbx" "$lang" "$name"
@@ -419,6 +424,13 @@ check_combo "Ruby(language=ruby, lint/test 空欄)" "" \
   --data language=ruby \
   --data lint_cmd= \
   --data test_cmd=
+
+# ci.yml が呼ぶ判定スクリプトの振る舞い
+if bash "$SCRIPT_DIR/ci_gate_test.sh"; then
+  pass "ci_gate_test.sh が通る"
+else
+  fail "ci_gate_test.sh が通る"
+fi
 
 log
 if [ "$FAIL" -eq 0 ]; then
