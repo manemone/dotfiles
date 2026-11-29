@@ -75,7 +75,11 @@ expect "API が失敗したら回す" pull_request "$(pr_event 2)" true ""
 echo "=== decide-heavy-steps: ドキュメントだけの変更（push） ==="
 reset_fixtures
 fixture compare/abc...pushed "{\"status\":\"ahead\",\"files\":$DOC_FILES}"
-expect "全部ドキュメントなら飛ばす" push "$PUSH" false docs-only
+fixture actions/workflows/ci.yml/runs '{"workflow_runs":[{"id":6,"conclusion":"success"}]}'
+expect "全部ドキュメントで直前の push が success なら飛ばす" push "$PUSH" false docs-only
+fixture actions/workflows/ci.yml/runs '{"workflow_runs":[{"id":6,"conclusion":"cancelled"}]}'
+expect "直前の push の実行がキャンセルされていれば回す" push "$PUSH" true ""
+fixture actions/workflows/ci.yml/runs '{"workflow_runs":[{"id":6,"conclusion":"success"}]}'
 expect "force push は回す" push '{"before":"abc","forced":true}' true ""
 fixture compare/abc...pushed "$(jq -n '{status:"ahead",files:[range(300)|{filename:"docs/\(.).md"}]}')"
 expect "ファイル一覧が上限の 300 件なら回す" push "$PUSH" true ""

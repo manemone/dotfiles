@@ -5,7 +5,8 @@
 #
 # 飛ばすのは次のどちらかを確かめられたときだけ。API の失敗や想定外の応答など、
 # 確かめられないときは必ず run_heavy=true にする。
-#   docs-only: 変更されたファイルが全部ドキュメント（DOCS_REGEX に一致する）
+#   docs-only: 変更されたファイルが全部ドキュメント（DOCS_REGEX に一致する）。push では
+#              加えて、直前のコミット（before）の push の実行が success で終わっている
 #   same-tree: push されたコミットのツリーが、このブランチへマージされた PR の最後の
 #              コミットのツリーと同じで、そのコミットの CI で HEAVY_STEPS の手順が
 #              全部実際に走って成功している
@@ -27,6 +28,21 @@ all_docs() {
     type == "array" and length > 0 and
     all(.[]; [.filename, (.previous_filename // empty)] | all(.[]; test($re)))
   ' <<<"$1" >/dev/null
+}
+
+# このワークフローのファイル名。
+# "owner/repo/.github/workflows/ci.yml@refs/heads/main" -> "ci.yml"
+workflow_file() {
+  local path=${GITHUB_WORKFLOW_REF%%@*}
+  printf '%s\n' "${path##*/}"
+}
+
+# $1: コミット。このブランチへのそのコミットの push の実行が success なら真。
+# 実行中・キャンセル・失敗・実行が無い場合は偽。
+push_run_succeeded() {
+  local runs
+  runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$(workflow_file)/runs?head_sha=$1&event=push&branch=$GITHUB_REF_NAME&per_page=100") || return 1
+  jq -e 'any(.workflow_runs[]; .conclusion == "success")' <<<"$runs" >/dev/null
 }
 
 pr_is_docs_only() {
@@ -53,7 +69,10 @@ push_is_docs_only() {
   files=$(jq -e '.files' <<<"$compared") || return 1
   # compare API が返すファイルは 300 件まで。上限に達していたら全件か分からない
   [ "$(jq 'length' <<<"$files")" -lt 300 ] || return 1
-  all_docs "$files"
+  all_docs "$files" || return 1
+  # この差分より前が未検査のまま success に見えないようにする。concurrency は前の実行を
+  # キャンセルするので、before の実行が success でなければ回す
+  push_run_succeeded "$before"
 }
 
 tree_of() {
@@ -78,9 +97,7 @@ heavy_steps_succeeded() {
 
 push_is_same_tree() {
   local workflow pulls heads head pushed_tree head_tree runs run_ids run_id
-  # "owner/repo/.github/workflows/ci.yml@refs/heads/main" -> "ci.yml"
-  workflow=${GITHUB_WORKFLOW_REF%%@*}
-  workflow=${workflow##*/}
+  workflow=$(workflow_file)
   pulls=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls?per_page=100") || return 1
   heads=$(jq -r --arg base "$GITHUB_REF_NAME" \
     '.[] | select(.merged_at != null and .base.ref == $base) | .head.sha' <<<"$pulls") || return 1
