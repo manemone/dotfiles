@@ -2,17 +2,50 @@ name: CI
 
 on:
   pull_request:
+    # ready_for_review は既定の types に入らない。無いと Ready にしても回らない
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [{{ default_branch }}]
 
+# 同じ PR（PR でなければ同じ ref）の古い実行をキャンセルする
+concurrency:
+  group: {% raw %}${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}{% endraw %}
+  cancel-in-progress: true
+
+# 下の3つの read は、重い手順を回すかの判定（.github/ci/decide-heavy-steps.sh）が使う
+permissions:
+  contents: read
+  pull-requests: read
+  actions: read
+
 jobs:
   pre-commit:
+    # Draft の間は回さない（push では常に回る）
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
+    # 付けないと既定の 360 分まで回り得る。普段の所要より少し長い値に調整する
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+
+      # ドキュメントだけの変更と、CI を通った PR と中身が同じ push では、以降の重い手順を飛ばす。
+      # ジョブは success で終わる（paths-ignore のようにワークフローごと止めると check が0件になる）
+      - name: Decide whether to run heavy steps
+        id: gate
+        # この手順が失敗したときは出力が空になり、重い手順を回す
+        continue-on-error: true
+        env:
+          GH_TOKEN: {% raw %}${{ github.token }}{% endraw %}
+          # 中身が同じ push の判定で「PR の CI で実際に走って成功した」ことを確かめる手順の名前
+          # （改行区切り）。条件付きで飛ばす重い手順を足したら、ここにも足す
+          HEAVY_STEPS: Run pre-commit
+          # ドキュメントとみなすパス（jq の正規表現。空ならドキュメントだけでも回す）
+          DOCS_REGEX: '^docs/|\.md$'
+        run: bash .github/ci/decide-heavy-steps.sh
 {%- if language == 'ruby' %}
 
       - name: Set up Ruby
+        if: steps.gate.outputs.run_heavy != 'false'
         uses: ruby/setup-ruby@v1
         with:
           ruby-version: .ruby-version
@@ -20,13 +53,16 @@ jobs:
 {%- endif %}
 
       - name: Install uv
+        if: steps.gate.outputs.run_heavy != 'false'
         uses: astral-sh/setup-uv@v7
 
       - name: Cache pre-commit environments
+        if: steps.gate.outputs.run_heavy != 'false'
         uses: actions/cache@v6
         with:
           path: ~/.cache/pre-commit
           key: pre-commit-{% raw %}${{ runner.os }}-${{ hashFiles('.pre-commit-config.yaml') }}{% endraw %}
 
       - name: Run pre-commit
+        if: steps.gate.outputs.run_heavy != 'false'
         run: uvx pre-commit run --all-files

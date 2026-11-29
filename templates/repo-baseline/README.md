@@ -61,6 +61,24 @@ copier は変更を一時コミットして撒き、`_commit` にどこにも存
 | `use_adr` | bool | `false` | `docs/README.md` に adr/ フォルダの説明を含めるか（`use_doc_id` が true の場合のみ質問） |
 | `use_reference` | bool | `false` | `docs/README.md` に reference/ フォルダの説明を含めるか（同上） |
 
+### `use_ci` で生成される CI
+
+`ci.yml`（`pre-commit run --all-files`）は、GitHub Actions の分数を抑える設定が入っています。
+
+- Draft の PR ではジョブを回さず、Ready にしたときに回します。PR は Draft で立て、レビューを頼む直前に Ready にします
+- 同じ PR（PR でなければ同じ ref）の古い実行はキャンセルします
+- `timeout-minutes` は仮の値（15分）です。最近の成功した実行の所要を見て、少し長めの値に調整してください
+- 次の場合は、ジョブは success で終わらせて重い手順だけを飛ばします（判定は `.github/ci/decide-heavy-steps.sh`。
+  確かめられないときは回します）
+  - 変更されたファイルが全部ドキュメント（既定は `docs/` 配下と `*.md`。`ci.yml` の `DOCS_REGEX` で変える）。
+    既定ブランチへの push では、
+    直前の push の実行が success のときに限ります。このとき CI では pre-commit のドキュメント向けの検査も走りません。`*.md` や `docs/` 配下にコードや
+    テストの入力があるリポは、範囲を狭めてください
+  - 既定ブランチへの push の中身が、CI で重い手順が成功した PR の最後のコミットと同じ
+
+重い手順を足すときは `if: steps.gate.outputs.run_heavy != 'false'` を付け、手順の名前を `HEAVY_STEPS` にも
+足してください（判定の手順より後に置きます）。
+
 ### `language=ruby` のときだけ生成されるもの
 
 | ファイル | 内容 |
