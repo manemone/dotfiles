@@ -180,13 +180,20 @@ S4U の起動時タスクのまま、**タスクの操作を1つの `wsl.exe -u 
   `wsl.exe -- bash -lc ...`）にしたが、2つ目からは UNC に届かなかった（`Test-Path` が False）。操作ごとに `wsl.exe` の起動が
   別で、接続が共有されなかったとみられる（原因そのものは切り分けていない）。`net use` を Windows のプログラムを呼ぶのと
   同じ `wsl.exe` の起動の中で張る必要がある。トリガー・IgnoreNew・`--once-per-boot` は #247 の形のまま変えない
-- ユーザーへの切り替えは `runuser -u <ユーザー> -- env HOME=... USER=... LOGNAME=... bash -lc '...boot...'`。`su -` / `runuser -l` は
+- ユーザーへの切り替えは `runuser -u <ユーザー> -- env HOME=... USER=... LOGNAME=... SHELL=<ユーザーのログインシェル> bash -lc '...boot...'`。`su -` / `runuser -l` は
   環境を捨てるので使わない（`WSL_INTEROP` が落ちて、`.exe` の呼び出しが別の口へ行く）。`runuser -u` は環境を引き継ぐ
   ただし引き継ぐ環境のうち、root のログオンの `XDG_RUNTIME_DIR` / `DBUS_SESSION_BUS_ADDRESS`（`/run/user/0`）はユーザーに使えず、
   Herdr 配下のペインが root のセッションバスを指したままになる。そのため `env` で、ユーザーの `/run/user/<uid>` が書き込めるときは
   そこへ置き換え（バスのソケットがあるときだけ `DBUS_SESSION_BUS_ADDRESS` も置き換え）、無いときは2つとも外す。
   確かめた範囲: 自動テストで、`runuser` をスタブにし `/run/user` の場所を `REBOOTCTL_RUN_USER_DIR` で差し替えて、3つの分岐（無い→両方外す／ソケット無し→`XDG_RUNTIME_DIR` だけ置き換え／ソケット有り→両方置き換え）で `boot` まで届き、root の値が残らないこと。`env` の `-u` は代入より前に並べる（後ろに置くと `-u` がコマンド名と読まれて 127 になる）。S4U で root だけが起きたときに `/run/user/<uid>` が作られているかは未確認で、
   マージ後の本番の登録のあとに `boot.log` と Herdr 配下のペインの `XDG_RUNTIME_DIR` で見る
+- `SHELL` も `runuser -u` は直さず、root の `/bin/bash` が `herdr server` に渡って、その配下のペインがすべて bash で開いていた
+  （`.zshrc` が読まれない）。そのため `env` で、切り替え先ユーザーの passwd の7列目（ログインシェル）を `SHELL` として渡す。
+  7列目が空なら passwd(5) の扱いに合わせて `/bin/sh`。切り替え方式（`su -` / `runuser -l` を使わないこと）は変えない。
+  `netuse-boot` を経由しない操作（`wsl.exe -- bash -lc ...`）は wsl.exe がユーザーのログインシェルを `SHELL` に入れるので
+  直す必要は無い（実測: `wsl.exe -d <distro> -- printenv SHELL` はユーザーのログインシェル、`-u root` を付けると `/bin/bash`）。
+  確かめた範囲: 自動テストで、root 側の `SHELL` を別の値にしても `boot` にはユーザーのログインシェルが届くこと。
+  再起動後の Herdr のペインが zsh で開くかは実機で見る
 - root の側が `boot.log` やその置き場を root の持ち物として作らないよう、無いときは `$HOME` の持ち主に合わせて作る
 - #247 の「起動時の差し込み口」に乗せる案は、ユーザー権限で動き `/etc/nas-credentials`（root 600）を読めないので採らない。
   `sudoers` の変更で root の `netuse` をユーザーから呼べるようにする案も、人間がやるシステムの変更が要るので採らない
