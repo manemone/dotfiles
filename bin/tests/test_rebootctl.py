@@ -167,7 +167,11 @@ exit 3
         write_stub(self.stubs / "runuser", 'shift 3\nexec "$@"\n')
         dump = self.tmp / "env.out"
         boot = self.tmp / "fake-boot"
-        write_stub(boot, f'echo "xdg=${{XDG_RUNTIME_DIR-unset}} bus=${{DBUS_SESSION_BUS_ADDRESS-unset}}" > {dump}\n')
+        write_stub(
+            boot,
+            f'echo "xdg=${{XDG_RUNTIME_DIR-unset}} bus=${{DBUS_SESSION_BUS_ADDRESS-unset}}" > {dump}\n'
+            f'echo "$SHELL" > {dump}.shell\n',
+        )
         user = subprocess.run(["id", "-un"], capture_output=True, text=True).stdout.strip()
         uid = subprocess.run(["id", "-u"], capture_output=True, text=True).stdout.strip()
         run_dir = self.tmp / "run-user"
@@ -176,6 +180,7 @@ exit 3
             "REBOOTCTL_BOOT_CMD": str(boot),
             "REBOOTCTL_NAS_CREDENTIALS": str(self.tmp / "none"),
             # root のログオンの値が残っていても、そのままは渡らない
+            "SHELL": "/root-shell-should-not-leak",
             "XDG_RUNTIME_DIR": "/run/user/0",
             "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/0/bus",
         }
@@ -189,6 +194,9 @@ exit 3
 
         # /run/user/<uid> が無い → 2つとも外す
         self.assertEqual(boot_env(), "xdg=unset bus=unset")
+        # SHELL は root の値でなく、切り替え先ユーザーのログインシェル（Herdr のペインはこれで開く）
+        login_shell = subprocess.run(["getent", "passwd", user], capture_output=True, text=True).stdout.strip().split(":")[6]
+        self.assertEqual(Path(f"{dump}.shell").read_text().strip(), login_shell or "/bin/sh")
         # あるがバスのソケットが無い → XDG_RUNTIME_DIR だけ置き換える（env の -u は代入より先）
         rt.mkdir(parents=True)
         self.assertEqual(boot_env(), f"xdg={rt} bus=unset")

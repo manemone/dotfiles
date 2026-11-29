@@ -366,8 +366,11 @@ cmd_netuse_boot() {
   # root のログオンの XDG_RUNTIME_DIR / DBUS_SESSION_BUS_ADDRESS（/run/user/0）はユーザーに使えないので引き継がない。
   # ユーザーの /run/user/<uid> があればそこへ向け、無ければ外す（ADR DOC-2611151248 §8）
   # env は最初の NAME=値 でオプションの解釈をやめるので、-u は代入より先に並べる
-  local uid rt
+  local uid rt sh
   uid=$(id -u "$user" 2>/dev/null) || uid=""
+  # runuser -u は SHELL を直さないので、root の SHELL（/bin/bash）が Herdr とその配下のペインへ渡ってしまう。
+  # ユーザーのログインシェルを渡す。passwd の7列目が空なら /bin/sh の扱い（passwd(5)）
+  sh=$(getent passwd "$user" 2>/dev/null | cut -d: -f7) || sh=""
   rt="${REBOOTCTL_RUN_USER_DIR:-/run/user}/$uid"
   local -a rt_env=(-u XDG_RUNTIME_DIR -u DBUS_SESSION_BUS_ADDRESS)
   if [ -n "$uid" ] && [ -d "$rt" ] && [ -w "$rt" ]; then
@@ -378,7 +381,7 @@ cmd_netuse_boot() {
     fi
   fi
   exec runuser -u "$user" -- env "${rt_env[@]}" "HOME=$h" "USER=$user" "LOGNAME=$user" \
-    bash -lc "$login_script" rebootctl-boot "$@"
+    "SHELL=${sh:-/bin/sh}" bash -lc "$login_script" rebootctl-boot "$@"
 }
 
 # ── setup（表示だけ。ここでは powershell.exe を呼ばない） ──────────
