@@ -274,7 +274,8 @@ ok = m and (latest_sha.startswith(m.group(1)) or m.group(1).startswith(latest_sh
   回っていないものとして扱う）。承認などほかの条件が揃っているのに Draft なら、push の途中かもしれないので
   まず孫の状態を見る。`working` なら待つ。そうでなければ、§5「AI間送信手順」で孫の implementer に
   「push し終えているなら PR #<番号> を Ready に戻してほしい」と1通だけ頼む（司令官は自分で `gh pr ready` を
-  打たない）。送れなければ `PushNotification` で人間に知らせる。同じ PR・同じ HEAD で再送しない。
+  打たない。戻してよい Draft かは、孫が `pr-review-loop`「PR の Draft と Ready」で判定する。人間が戻した
+  Draft などは、孫が Ready にせず人間に確認する）。送れなければ `PushNotification` で人間に知らせる。同じ PR・同じ HEAD で再送しない。
   Ready に戻ったら、CI を含めて条件を最初から確認し直す
 - **base がこのリポジトリの既定ブランチでない**（`gh repo view --json defaultBranchRef
   -q .defaultBranchRef.name` で既定ブランチ名を取得し、`gh pr view <PR番号>

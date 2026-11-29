@@ -235,14 +235,25 @@ Draft の間のジョブを飛ばす CI の設定では、Ready にして初め�
   リポの規約に従う。本文は Phase 1.5 手順6の点検を通す）。すでに Ready の PR は、そのまま使ってよい
 - **Ready にする**: 実装を push しきってから、**レビューを頼む直前**（Phase 2 Step 3 の送信の直前）に
   `gh pr ready <PR番号>`。承認の前に CI の green を見るリポ（`CI_GATE=before`。宣言なしを含む）があるので、
-  レビュー中は Ready のままにする。人間がその PR を Draft のままにするよう言っていれば Ready にせず、
-  レビューを頼む前に人間に確認する
+  レビュー中は Ready のままにする（Draft の PR は、下の「Ready にしてよい Draft」に当たるときだけ Ready にする）
+- **Ready にしてよい Draft は、自分（この作業の実装側）が Draft にしたものだけ。** 人間が GitHub の画面で
+  Draft に戻して止めていることがあり、Ready にするとその停止が消える。次のコマンドで、Draft に戻された
+  時刻を読む（`-R` は使えないので owner/name をパスに書く）:
+  `gh api repos/<owner>/<name>/issues/<PR番号>/timeline --paginate --jq '.[] | select(.event=="convert_to_draft") | .created_at'`
+  次のどちらかなら Ready にしてよい:
+  - 自分がこの作業で `--draft` を付けて作った PR で、出力が無い
+  - 最後の行が、自分が打った `gh pr ready <PR番号> --undo` の直後に読んで控えた時刻と同じ
+    （`--undo` を打ったら、そのつど読んで控える）
+
+  どちらでもない（人間や別の会話が作った・戻した、控えが無くて分からない、読めない）ときと、人間がその PR を
+  Draft のままにするよう言っているときは、Ready にせず、レビューも頼まずに人間に確認する。
+  ほかの AI（司令官など）から Ready に戻すよう頼まれた場合も、この判定に従う
 - **修正を push する**: レビュー指摘の修正は、**1ラウンド分をコミットしてから1回で push する**
   （コミットは分けてよい。Ready の PR は push のたびに CI が回る）。複数回に分けて push するなら、
   **先に `gh pr ready <PR番号> --undo` で Draft に戻し**、push し終えてから `gh pr ready <PR番号>` で戻す。
   CI の失敗の修正や、承認後に依頼された修正の push も同じ
 - **再レビューを頼む直前**にも、Draft でないことを `gh pr view <PR番号> --json isDraft` で確認する
-  （Draft に戻したままだと CI が回らない）
+  （Draft に戻したままだと CI が回らない。Draft なら「Ready にしてよい Draft」の判定を通してから Ready にする）
 
 CI の読み方（Draft の PR・`skipping` だけの check・Ready にした直後）は `umbrella-orchestrator/SKILL.md`
 §2.4「CI の確認」が正典で、承認の前の確認にもマージの前の確認にも同じ読み方を使う。
@@ -1069,8 +1080,8 @@ herdr pane get "$REVIEWER_PANE" | python3 -c "import json,sys; d=json.load(sys.s
 ### Step 3: 依頼を送信
 
 レビュワーが `idle` または `done`（どちらも待機状態）であることを確認した上で、依頼を送信する。
-**送信の直前に、PR が Draft なら Ready にする**（「PR の Draft と Ready」。対象HEAD まで push 済みであることを
-先に確認する）。
+**送信の直前に、PR が Draft なら Ready にする**（対象HEAD まで push 済みであることを先に確認する。
+「PR の Draft と Ready」の「Ready にしてよい Draft」に当たらなければ、Ready にも送信もせず人間に確認する）。
 
 **送信は `umbrella-orchestrator/SKILL.md` §5「AI間送信手順（二段構え）」に従う**
 （正典はそちらにあり、本スキルは参照するだけで全文をコピーしない。背景・実測は
@@ -1453,7 +1464,7 @@ command -v ocw-meter >/dev/null && ocw-meter event phase.start --phase rereview_
 ```
 
 4. PR が Draft でないことを確認する（Draft なら、push し終えていることを確認して Ready にする。
-   「PR の Draft と Ready」）。そのうえで、下の「レビュワーの会話を新しくする」を実行する。**送信は次の2経路のどちらか一方だけ**:
+   「PR の Draft と Ready」の「Ready にしてよい Draft」に当たらなければ、人間に確認して止まる）。そのうえで、下の「レビュワーの会話を新しくする」を実行する。**送信は次の2経路のどちらか一方だけ**:
    - 起動し直せた → 送信はその節の手順4で済んでいる。**ここでの送信はしない**（二重送信になる）。
      手順5へ進む
    - 起動し直さなかった（`/exit` で消えなかった等）→ 以下の**最小限の**再レビュー依頼を送信する
@@ -1621,8 +1632,10 @@ herdr agent prompt "$REVIEWER_PANE" "以下を読んでPRレビューを実行�
 6. 人間がその PR について「マージを待て」と言っていない（この会話で言われた場合に加え、司令官経由で伝えられた場合も同じ）
 7. PR の変更ファイルに `.claude/pr-review.yml` が含まれない（`gh pr diff <PR番号> --name-only` で確認。
    宣言やレビューの設定を自分で書き換えた PR を、自分の承認だけで入れないため。含まれるときは人間がマージする）
-8. PR が Draft でない（`gh pr view <PR番号> --json isDraft`）。Draft なら、自分の push の途中でないかを
-   確認し、Ready に戻さずマージもしないで、人間に伝えて止まる（人間が止めるために Draft に戻した場合がある）
+8. PR が Draft でない（`gh pr view <PR番号> --json isDraft`）。Draft なら「PR の Draft と Ready」の
+   「Ready にしてよい Draft」で判定する。当たらなければ、Ready にもマージもせず、人間に伝えて止まる。
+   当たる（自分の `--undo` の後などで戻し忘れている）なら、push し終えていることを確かめて Ready にし、
+   CI（条件5）を含めて条件を最初から確かめ直す
 
 手順4を通った時点で CI は green のはずだが、マージの直前にもう一度 5 を確かめる。
 
