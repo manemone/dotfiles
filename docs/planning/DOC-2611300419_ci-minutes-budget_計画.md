@@ -37,8 +37,8 @@
 
 | 孫 | リポ | ブランチ | 内容 | 状況 |
 |---|---|---|---|---|
-| 1 | dotfiles | `cmb-01-ci-template` | CI の雛形に Draft のスキップ・`concurrency`・`timeout-minutes`・中身が同じ main への push のスキップ・ドキュメントだけの変更のスキップを入れる。ADR を書く | ⬜ 待機中 |
-| 2 | dotfiles | `cmb-02-draft-flow` | `pr-review-loop`・`umbrella-orchestrator` に Draft で立てて Ready にする運用・まとめて push する運用・Draft の CI の読み方を書く | ⬜ 待機中 |
+| 1 | dotfiles | `cmb-01-ci-template` | CI の雛形に Draft のスキップ・`concurrency`・`timeout-minutes`・中身が同じ main への push のスキップ・ドキュメントだけの変更のスキップを入れる。ADR を書く | 🔄 実装中 |
+| 2 | dotfiles | `cmb-02-draft-flow` | `pr-review-loop`・`umbrella-orchestrator` に Draft で立てて Ready にする運用・まとめて push する運用・Draft の CI の読み方を書く | 🔄 実装中 |
 | 3 | リポA | `cmb-03-ci-budget` | 雛形と同じ変更を当て、傘ブランチ向けの PR では重いテストとその準備を飛ばす（依存: 孫1） | ⬜ 待機中 |
 | 4 | リポB | `cmb-04-ci-budget` | 雛形と同じ変更を当て、ドキュメントだけの変更ではドキュメントのチェックだけ回す（依存: 孫1） | ⬜ 待機中 |
 | 5 | リポC | `cmb-05-ci-budget` | 雛形と同じ変更を当てる（依存: 孫1） | ⬜ 待機中 |
@@ -321,6 +321,8 @@ GitHub API で、リポA〜E の 2026-10-01〜2026-11-30 の全実行を日ご�
 
 - 2026-11-30: 計画書を起草した。傘は `origin/master`（810cbbe）から切られている。孫1・孫2 を並列で spawn する。
   孫3〜7 は孫1 の傘へのマージ後、孫8 は孫3 のマージ後
+- 2026-11-30: 孫1・孫2 を spawn した（`ocw -H --no-commander`、base-ref は `ci-minutes-budget`）。ブリーフと元データは転記後に削除した。
+  非公開リポの名前と固有の中身は、計画書の冒頭に書いた傘の git dir の補足ファイルに置いた
 
 ## 孫1用プロンプト:
 
