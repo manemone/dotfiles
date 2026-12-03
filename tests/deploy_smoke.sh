@@ -3,7 +3,7 @@
 # tests/deploy_smoke.sh — deploy-all.sh のサンドボックス実行スモークテスト。
 # docs/design/DOC-2608020715-b_テスト方針.md の「サンドボックス実行」層を実装する。
 #
-# 対象は既定で bin,claude,skills,codex,opencode。副作用が $HOME 配下に閉じ、
+# 対象は既定で bin,claude,skills,codex,opencode,grok。副作用が $HOME 配下に閉じ、
 # かつネットワーク不要なツールに限定している（AGENTS.md 最重要ルール・
 # テスト方針を参照）。tmux はシステムへのパッケージインストール
 # （apt/brew）を、zsh は Antidote の、nvim は lazy.nvim の git clone を
@@ -13,7 +13,7 @@
 # パッケージインストールが実際に発生しうることを呼び出し側が理解すること。
 #
 # Usage:
-#   tests/deploy_smoke.sh              # 既定: bin,claude,skills,codex,opencode
+#   tests/deploy_smoke.sh              # 既定: bin,claude,skills,codex,opencode,grok
 #   tests/deploy_smoke.sh bin          # bin のみ
 #
 # set -e は使わない。1件のアサーション失敗で残りのチェックが埋もれるのを
@@ -30,7 +30,7 @@ REPO_ROOT=$(
   pwd
 )
 
-TOOLS="${1:-bin,claude,skills,codex,opencode}"
+TOOLS="${1:-bin,claude,skills,codex,opencode,grok}"
 
 FAIL=0
 CREATED_DIRS=()
@@ -112,6 +112,7 @@ sandbox_env() {
     "XDG_CACHE_HOME=$sbx/.cache"
     "ANTIDOTE_HOME=$sbx/.antidote"
     "CODEX_HOME=$sbx/.codex"
+    "GROK_HOME=$sbx/.grok"
   )
 }
 
@@ -189,7 +190,7 @@ wait_for_next_second() {
 copy_repo_snapshot() {
   local dest="$1" name
   mkdir -p "$dest"
-  for name in zsh nvim tmux bin claude skills codex opencode shared; do
+  for name in zsh nvim tmux bin claude skills codex opencode grok shared; do
     cp -a "$REPO_ROOT/$name" "$dest/$name"
   done
   cp -a "$REPO_ROOT/deploy-all.sh" "$dest/deploy-all.sh"
@@ -2038,6 +2039,37 @@ scenario_agent_instructions_not_installed_skip() {
   fi
   assert_not_exists "$sbx/.codex/AGENTS.md"
   assert_not_exists "$prefix/codex/AGENTS.md"
+
+  # grok も同じ条件: ホームが無ければ作らず、あれば rules/ へ固定パスの
+  # CLAUDE.machine.md を指す symlink を張り、uninstall で外す。
+  # 世代 ID は秒単位なので、直前のデプロイと同じ秒にならないよう待つ。
+  sleep 1
+  out="$(run_deploy "$sbx" --force --only grok 2>&1)"
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    fail "未導入の状態の deploy-all.sh --force --only grok が失敗 (exit=$rc)"
+    log "$out"
+    return
+  fi
+  assert_not_exists "$sbx/.grok"
+  mkdir -p "$sbx/.grok"
+  sleep 1
+  out="$(run_deploy "$sbx" --force --only grok 2>&1)"
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    fail "deploy-all.sh --force --only grok が失敗 (exit=$rc)"
+    log "$out"
+    return
+  fi
+  assert_symlink "$sbx/.grok/rules/CLAUDE.machine.md" "$prefix/CLAUDE.machine.md"
+  out="$(run_uninstall "$sbx" --force --only grok 2>&1)"
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    fail "uninstall.sh --force --only grok が失敗 (exit=$rc)"
+    log "$out"
+    return
+  fi
+  assert_not_exists "$sbx/.grok/rules/CLAUDE.machine.md"
 }
 
 # ── シナリオ12: デプロイ済み状態でのdry-runが作業ツリーへのリンクを提案しない ──

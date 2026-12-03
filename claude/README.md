@@ -116,6 +116,7 @@ Claude Code がセッション開始時に読み込むグローバルな個人�
 この `CLAUDE.md` と同一である（ADR
 [DOC-2609072334](../docs/adr/DOC-2609072334_codex-opencode-global-instructions-distribution.md)）。
 編集する際は3エージェント全部に影響することを意識すること。
+Grok も `~/.claude/CLAUDE.md` を自分で読むので、影響は Grok にも及ぶ。
 
 `~/.claude/CLAUDE.md` を直接編集すればその場ですぐに反映されるが、これは配布実体（世代
 ディレクトリ）内のコピーを直接編集しているだけで、リポジトリの作業ツリー側
@@ -302,6 +303,10 @@ PreToolUse フック）が担保するのは次の点だけである。
 > `gh pr merge` のマージ先（base）が `main` / `master` なら **deny**。ただし、リモートの base 上の
 > `.claude/pr-review.yml` に `default_branch_merge: auto` の宣言（リポごとの opt-in）があれば **allow**。
 > 宣言が無い・確認に失敗したときは deny のまま。
+
+Grok も `~/.claude/settings.json` のこのフックを実行するので、Grok のシェル実行
+（`tool_name` が `run_terminal_command`）も同じように判定する。ただし Grok の対話では、
+信頼していないフォルダだと自分のフックも動かない（[grok/README.md](../grok/README.md)）。
 
 承認・CI green・人間の「待て」の確認はフックに持ち込まず、スキル（`pr-review-loop`）の責務である。
 宣言の設計は ADR [DOC-2611261545](../docs/adr/DOC-2611261545_default-branch-merge-opt-in.md)。
