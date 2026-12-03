@@ -151,9 +151,9 @@ Codex と異なり生成を挟まない直接 symlink）を持つが、
 
 | 対象 | 正体 | 誰が読むか |
 |---|---|---|
-| `claude/CLAUDE.md`, `claude/settings.json` | **配布される成果物。** `claude/deploy.sh` がユーザーの `~/.claude/` 配下へ配置する（`CLAUDE.md` は symlink、`settings.json` は生成。詳細は「デプロイの仕組み」参照） | このリポジトリを使う人間のマシンの Claude Code |
+| `claude/CLAUDE.md`, `claude/settings.json` | **配布される成果物。** `claude/deploy.sh` がユーザーの `~/.claude/` 配下へ配置する（`CLAUDE.md` は symlink、`settings.json` は生成。詳細は「デプロイの仕組み」参照） | このリポジトリを使う人間のマシンの Claude Code。Grok CLI も `~/.claude` の `CLAUDE.md`（`@` import は展開しない）・permissions・フックを読む（ADR DOC-2612040101） |
 | `opencode/opencode.json` | **配布される成果物。** `opencode/deploy.sh` がユーザーの `~/.config/opencode/` 配下へ symlink する。`instructions` に `~/.claude/CLAUDE.machine.md` を列挙し、マシンローカルな人格のパーソナライズを OpenCode にも効かせる（ADR DOC-2609162327 §5） | このリポジトリを使う人間のマシンの OpenCode |
-| `skills/` | **配布される成果物。** `skills/deploy.sh` が各 AI エージェントのスキルディレクトリへスキルごとに symlink する | このリポジトリを使う人間のマシンの Claude Code / Codex / OpenCode |
+| `skills/` | **配布される成果物。** `skills/deploy.sh` が各 AI エージェントのスキルディレクトリへスキルごとに symlink する | このリポジトリを使う人間のマシンの Claude Code / Codex / OpenCode。Grok CLI も `~/.claude/skills` から読む（ADR DOC-2612040101） |
 | ルート `AGENTS.md` / `CLAUDE.md`（このファイル） | **このリポジトリを開発するためのルール** | このリポジトリで作業する AI |
 | `.claude/settings.json` | リポジトリで作業する AI 向けの permissions を置く場所 | このリポジトリで作業する Claude Code |
 
@@ -161,7 +161,9 @@ Codex と異なり生成を挟まない直接 symlink）を持つが、
 人格のパーソナライズ（口調など）は直書きされておらず、マシンローカルな固定パス実体
 `CLAUDE.machine.md` への import（`@~/.claude/CLAUDE.machine.md`）のみを持つ（ADR
 DOC-2609162327）。`codex/deploy.sh` と `opencode/deploy.sh` もこのファイルを symlink 元に
-している（ADR DOC-2609072334）ため、編集の影響は3エージェントへ及ぶことに注意する。
+している（ADR DOC-2609072334）。Grok CLI も `~/.claude/CLAUDE.md` を直接読むため（ADR
+DOC-2612040101）、編集の影響は Claude Code・Codex・OpenCode・Grok に及ぶことに注意する。
+Grok は `@` import を展開しないので、import 行で足した内容は Grok には届かない。
 `opencode/opencode.json` はこの import 行とは別経路で、`instructions` から直接
 `~/.claude/CLAUDE.machine.md` を指す（`@` import は Claude Code だけが解釈する記法で
 OpenCode には効かないため。詳細は ADR DOC-2609162327 §5 / [opencode/README.md](opencode/README.md)）。
