@@ -736,11 +736,12 @@ GitHub token形式（`ghp_...` 等 / `github_pat_...`）に一致する値、キ
 このマシンでの人格のパーソナライズ（口調・一人称/二人称・キャラクター付けなど）の実体は
 `~/.claude/CLAUDE.machine.md`（実体は世代を経由しない固定パス。詳細は
 [claude/README.md](../claude/README.md)）。Claude Code / OpenCode はこのファイルを live に
-読むため、編集するだけで即座に反映される。**Codex だけは別ファイルを追加で読み込む手段が
+読むため、編集するだけで即座に反映される。Grok は `~/.grok/rules/` の symlink 経由で読み、
+次に始めた会話から反映される。**Codex だけは別ファイルを追加で読み込む手段が
 無い**ため（`AGENTS.override.md` は存在しても置き換えであって追加読み込みではないことを
 確認済み — [ADR DOC-2609162327](../docs/adr/DOC-2609162327_claude-md-machine-local-tone.md)
 §6）、`claude/CLAUDE.md` + `CLAUDE.machine.md` を連結生成した実ファイルを別途持っており、
-これを再生成しない限り Codex には反映されない。`persona` はこの再生成も含めて、3エージェント
+これを再生成しない限り Codex には反映されない。`persona` はこの再生成も含めて、どのエージェントでも
 共通で「パーソナライズを変えるときの入口」を1つにするコマンド。
 
 ```bash

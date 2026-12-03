@@ -343,7 +343,9 @@ def main():
     except Exception:
         say_nothing()
 
-    if payload.get("tool_name") != "Bash":
+    # Claude Code は "Bash"、Grok は "run_terminal_command" を渡す（Grok は
+    # ~/.claude/settings.json のフックをそのまま実行する。ADR DOC-2612040101）。
+    if payload.get("tool_name") not in ("Bash", "run_terminal_command"):
         say_nothing()
 
     command = (payload.get("tool_input") or {}).get("command")

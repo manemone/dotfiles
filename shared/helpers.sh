@@ -118,7 +118,7 @@ is_wsl() {
 # skills/deploy.sh creates a repo-owned agent home itself when it is missing
 # (agent_home_mode), precisely so that `--only skills` and every --dry-run
 # behave the same as a full deploy.
-AVAILABLE_TOOLS="zsh nvim tmux bin claude skills codex opencode"
+AVAILABLE_TOOLS="zsh nvim tmux bin claude skills codex opencode grok"
 
 # resolve_tools <only_tools> <var_name>
 # Resolves a comma-separated tool filter against AVAILABLE_TOOLS.
@@ -269,6 +269,12 @@ links_for_tool() {
         "$(skill_agent_home opencode)/AGENTS.md" \
         "$(skill_agent_home opencode)/opencode.json"
       ;;
+    grok)
+      # Only the machine-local personalization: Grok reads the rest from
+      # ~/.claude by itself (see grok/deploy.sh).
+      printf '%s\n' \
+        "$(skill_agent_home grok)/rules/CLAUDE.machine.md"
+      ;;
       # skills deliberately has no arm: its $HOME-side links are one per
       # skill directory auto-detected under skills/, across every agent in
       # skill_agents() — a set that changes whenever a skill is added or
@@ -396,13 +402,17 @@ skill_agents() {
 # directory tree conjured up for it.
 #
 # Read at call time (not stored at source time) so tests can override
-# $HOME / $XDG_CONFIG_HOME / $CODEX_HOME after helpers.sh is sourced —
+# $HOME / $XDG_CONFIG_HOME / $CODEX_HOME / $GROK_HOME after helpers.sh is
+# sourced —
 # same reasoning as links_for_tool()'s inlined values.
 skill_agent_home() {
   case "$1" in
     claude) printf '%s\n' "$HOME/.claude" ;;
     codex) printf '%s\n' "${CODEX_HOME:-$HOME/.codex}" ;;
     opencode) printf '%s\n' "${XDG_CONFIG_HOME:-$HOME/.config}/opencode" ;;
+    # grok is not in skill_agents(): it reads ~/.claude/skills itself, so
+    # this arm only serves grok/deploy.sh and links_for_tool().
+    grok) printf '%s\n' "${GROK_HOME:-$HOME/.grok}" ;;
   esac
 }
 

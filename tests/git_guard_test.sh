@@ -172,6 +172,11 @@ assert_decision \
   "gh pr merge: --body の値をマージ対象と取り違えない" \
   "deny" "$(run_hook "gh pr merge --squash -b 'merge 済み' 42" | extract_decision)"
 
+# Grok はシェル実行の tool_name が "Bash" ではない（実測した入力の形）。
+assert_decision \
+  "gh pr merge: Grok の tool_name でも base=master は deny" \
+  "deny" "$(run_hook_raw "{\"hook_event_name\":\"PreToolUse\",\"cwd\":\"$REPO_ROOT\",\"tool_name\":\"run_terminal_command\",\"tool_input\":{\"command\":\"gh pr merge 1 --squash\"}}" | extract_decision)"
+
 # コマンド位置の判定が「直前のトークン」だけを見ていると、区切りが消える形で
 # 取りこぼす。shlex は改行を空白として捨て、`;` は前の語に密着したままになる。
 # 無音一覧（ヒアドキュメント本文を deny しない）と対になる裏側であり、

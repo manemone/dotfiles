@@ -5,9 +5,9 @@ set -euo pipefail
 # personalization (tone, pronouns, character, etc. — design4, plan
 # DOC-2609162320 / ADR DOC-2609162327).
 #
-# Claude Code and OpenCode read CLAUDE.machine.md live (an `@` import and
-# an `instructions` path, respectively), so editing it is enough for those
-# two. Codex has neither mechanism — it can only read a real, pre-rendered
+# Claude Code, OpenCode and Grok read CLAUDE.machine.md live (an `@` import,
+# an `instructions` path and a symlink under $GROK_HOME/rules/,
+# respectively), so editing it is enough for those three. Codex has neither mechanism — it can only read a real, pre-rendered
 # AGENTS.md with the personalization content already baked in (see
 # codex/deploy.sh and generate_codex_agents_md() in shared/helpers.sh for
 # why: Codex's AGENTS.override.md REPLACES rather than adds to AGENTS.md).
@@ -46,8 +46,8 @@ usage:
   persona --help      このヘルプを表示する
 
 CLAUDE.machine.md はこのマシンでの人格のパーソナライズ（口調・一人称/二人称・
-キャラクター付けなど）を書く場所（Claude Code / OpenCode はここを編集した瞬間に
-反映される。Codex だけ再生成が要る — 上記参照）。
+キャラクター付けなど）を書く場所（Claude Code / OpenCode はここを編集した瞬間に、
+Grok は次に始めた会話から反映される。Codex だけ再生成が要る — 上記参照）。
 USAGE
 }
 
