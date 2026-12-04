@@ -3683,9 +3683,19 @@ STUB
   fi
 
   # HOME だけを差し替えた実行が実機の Windows を書き換えないこと。
+  # ガードが壊れても実機に届かないよう、cmd.exe もスタブにする。
+  cat >"$sbx/stub/cmd.exe" <<'STUB'
+#!/bin/sh
+: >"$(dirname "$0")/../cmd.log"
+STUB
+  chmod +x "$sbx/stub/cmd.exe"
+  # getent が無い環境（macOS）はホームを引けず、WSL の判定でスキップする。
+  local expected='sandbox run'
+  command -v getent >/dev/null 2>&1 || expected='not running under WSL'
   sandbox_env "$sbx"
-  out="$(env "${SANDBOX_ENV[@]}" DOTFILES_WT_LOCALAPPDATA= "$REPO_ROOT/windows-terminal/deploy.sh" 2>&1)"
-  if printf '%s' "$out" | grep -q 'sandbox run'; then
+  out="$(env "${SANDBOX_ENV[@]}" "${EXTRA_ENV[@]}" DOTFILES_WT_LOCALAPPDATA= \
+    "$REPO_ROOT/windows-terminal/deploy.sh" 2>&1)"
+  if printf '%s' "$out" | grep -q "$expected" && [ ! -e "$sbx/cmd.log" ]; then
     pass "HOME を差し替えた実行では Windows 側を探さずスキップする"
   else
     fail "HOME を差し替えた実行でスキップされない"

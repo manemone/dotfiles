@@ -39,8 +39,8 @@ log_hr
 log_info "Deploying: windows-terminal (Windows Terminal appearance)"
 
 # --- Locate %LOCALAPPDATA% on the Windows side ---
-# DOTFILES_WT_LOCALAPPDATA overrides the lookup (tests, or a WSL setup where
-# Windows interop is unavailable).
+# DOTFILES_WT_LOCALAPPDATA overrides the lookup. It is for tests only: font
+# registration still calls reg.exe and wslpath, which the tests stub.
 if [ -n "${DOTFILES_WT_LOCALAPPDATA:-}" ]; then
   LOCALAPPDATA_DIR="$DOTFILES_WT_LOCALAPPDATA"
 else

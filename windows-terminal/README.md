@@ -49,6 +49,5 @@ Windows Terminal を一度起動してから（`settings.json` は初回起動�
 
 ## 環境変数
 
-`DOTFILES_WT_LOCALAPPDATA`: Windows の `%LOCALAPPDATA%` に当たるディレクトリを
-WSL のパスで指定する。指定すると WSL の判定と `cmd.exe` での問い合わせを行わない
-（テストと、Windows との相互運用が使えない環境向け）。
+`DOTFILES_WT_LOCALAPPDATA`（テスト用）: Windows の `%LOCALAPPDATA%` に当たる
+ディレクトリを指定する。指定すると WSL の判定と `cmd.exe` での問い合わせを行わない。
