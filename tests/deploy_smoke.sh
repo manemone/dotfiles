@@ -113,6 +113,8 @@ sandbox_env() {
     "ANTIDOTE_HOME=$sbx/.antidote"
     "CODEX_HOME=$sbx/.codex"
     "GROK_HOME=$sbx/.grok"
+    # 既定では存在しないパス（= Windows Terminal が無いマシン扱い）。
+    "DOTFILES_WT_LOCALAPPDATA=$sbx/winlocal"
   )
 }
 
@@ -190,7 +192,7 @@ wait_for_next_second() {
 copy_repo_snapshot() {
   local dest="$1" name
   mkdir -p "$dest"
-  for name in zsh nvim tmux bin claude skills codex opencode grok shared; do
+  for name in zsh nvim tmux bin claude skills codex opencode grok windows-terminal shared; do
     cp -a "$REPO_ROOT/$name" "$dest/$name"
   done
   cp -a "$REPO_ROOT/deploy-all.sh" "$dest/deploy-all.sh"
@@ -3599,6 +3601,99 @@ log "REPO_ROOT: $REPO_ROOT"
 log "対象ツール: $TOOLS"
 log
 
+# ── windows-terminal: Windows 側の settings.json へのマージ ──────────────
+# 実機の Windows には触れない。%LOCALAPPDATA% は DOTFILES_WT_LOCALAPPDATA で
+# サンドボックスへ差し替え、reg.exe / wslpath はスタブを PATH の先頭に置く。
+# フォントは配置済みにしてネットワークを使わない。
+scenario_windows_terminal() {
+  log "=== windows-terminal: settings.json へのマージ ==="
+  local sbx local_dir state settings out rc style
+
+  sbx="$(mktemp -d)"
+  CREATED_DIRS+=("$sbx")
+  local_dir="$sbx/winlocal"
+  state="$local_dir/Packages/Microsoft.WindowsTerminal_8wekyb3d8bbwe/LocalState"
+  settings="$state/settings.json"
+  mkdir -p "$state" "$local_dir/Microsoft/Windows/Fonts" "$sbx/stub"
+  for style in Regular Bold Italic BoldItalic; do
+    : >"$local_dir/Microsoft/Windows/Fonts/UDEVGothic35NFLG-$style.ttf"
+  done
+  # query は「未登録」を返し、add は呼び出しを記録する。
+  cat >"$sbx/stub/reg.exe" <<'STUB'
+#!/bin/sh
+[ "$1" = query ] && exit 1
+echo "$@" >>"$(dirname "$0")/../reg.log"
+STUB
+  cat >"$sbx/stub/wslpath" <<'STUB'
+#!/bin/sh
+echo "$2"
+STUB
+  chmod +x "$sbx/stub/reg.exe" "$sbx/stub/wslpath"
+  printf '%s\n' '{"copyOnSelect":true,"profiles":{"defaults":{"colorScheme":"One Half Dark","padding":"4"},"list":[{"name":"machine-only","guid":"{1}"}]},"schemes":[{"name":"mine"}]}' >"$settings"
+  cp "$settings" "$sbx/original.json"
+  EXTRA_ENV=("PATH=$sbx/stub:$PATH")
+
+  out="$(run_deploy "$sbx" --dry-run --only windows-terminal 2>&1)"
+  rc=$?
+  if [ "$rc" -eq 0 ] && cmp -s "$settings" "$sbx/original.json" && [ ! -e "$sbx/reg.log" ]; then
+    pass "--dry-run は settings.json もレジストリも変えない"
+  else
+    fail "--dry-run が変更を加えた、または失敗した (exit=$rc)"
+    log "$out"
+  fi
+
+  out="$(run_deploy "$sbx" --force --only windows-terminal 2>&1)"
+  rc=$?
+  if [ "$rc" -eq 0 ] && jq -e '
+    .copyOnSelect and .profiles.defaults.colorScheme == "Dracula"
+    and .profiles.defaults.font.face == "UDEV Gothic 35NFLG"
+    and .profiles.defaults.padding == "4"
+    and .profiles.list == [{"name":"machine-only","guid":"{1}"}]
+    and ([.schemes[].name] == ["mine","Dracula"])' "$settings" >/dev/null; then
+    pass "見た目のキーと配色だけが書き込まれ、他の設定は残る"
+  else
+    fail "settings.json のマージ結果が期待と違う (exit=$rc)"
+    log "$out"
+  fi
+  if cmp -s "$settings.backup" "$sbx/original.json" && grep -q '^add ' "$sbx/reg.log"; then
+    pass "書き換え前の内容がバックアップされ、フォントが登録される"
+  else
+    fail "バックアップかフォント登録が行われていない"
+  fi
+
+  wait_for_next_second
+  out="$(run_deploy "$sbx" --force --only windows-terminal 2>&1)"
+  if [ "$(find "$state" -type f | wc -l)" -eq 2 ]; then
+    pass "2回目は書き換えず、バックアップも増えない"
+  else
+    fail "2回目の deploy でファイルが増えた"
+    log "$out"
+  fi
+
+  printf '{ // comment\n' >"$settings"
+  cp "$settings" "$sbx/broken.json"
+  wait_for_next_second
+  out="$(run_deploy "$sbx" --force --only windows-terminal 2>&1)"
+  rc=$?
+  if [ "$rc" -ne 0 ] && cmp -s "$settings" "$sbx/broken.json"; then
+    pass "解析できない settings.json は変更せずに失敗する"
+  else
+    fail "解析できない settings.json の扱いが期待と違う (exit=$rc)"
+    log "$out"
+  fi
+
+  # HOME だけを差し替えた実行が実機の Windows を書き換えないこと。
+  sandbox_env "$sbx"
+  out="$(env "${SANDBOX_ENV[@]}" DOTFILES_WT_LOCALAPPDATA= "$REPO_ROOT/windows-terminal/deploy.sh" 2>&1)"
+  if printf '%s' "$out" | grep -q 'sandbox run'; then
+    pass "HOME を差し替えた実行では Windows 側を探さずスキップする"
+  else
+    fail "HOME を差し替えた実行でスキップされない"
+    log "$out"
+  fi
+  EXTRA_ENV=()
+}
+
 scenario_backup_symlink_idempotent_uninstall
 log
 scenario_no_backup
@@ -3670,6 +3765,8 @@ log
 scenario_dev_mode_rollback
 log
 scenario_state_writeback
+log
+scenario_windows_terminal
 log
 
 if [ "$FAIL" -eq 0 ]; then
