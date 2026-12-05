@@ -2,4 +2,6 @@ zsh
 tmux
 git
 curl
+jq
+unzip
 build-essential

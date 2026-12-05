@@ -118,7 +118,7 @@ is_wsl() {
 # skills/deploy.sh creates a repo-owned agent home itself when it is missing
 # (agent_home_mode), precisely so that `--only skills` and every --dry-run
 # behave the same as a full deploy.
-AVAILABLE_TOOLS="zsh nvim tmux bin claude skills codex opencode grok"
+AVAILABLE_TOOLS="zsh nvim tmux bin claude skills codex opencode grok windows-terminal"
 
 # resolve_tools <only_tools> <var_name>
 # Resolves a comma-separated tool filter against AVAILABLE_TOOLS.
@@ -275,6 +275,8 @@ links_for_tool() {
       printf '%s\n' \
         "$(skill_agent_home grok)/rules/CLAUDE.machine.md"
       ;;
+      # windows-terminal deliberately has no arm: it creates no $HOME-side
+      # links, only edits Windows Terminal's settings.json in place.
       # skills deliberately has no arm: its $HOME-side links are one per
       # skill directory auto-detected under skills/, across every agent in
       # skill_agents() — a set that changes whenever a skill is added or

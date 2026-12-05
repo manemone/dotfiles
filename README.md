@@ -15,6 +15,7 @@ Easily deployable, cross-platform dotfiles managed with [mise](https://mise.jdx.
 | **codex** | Codex CLI global instructions (`AGENTS.md` symlinked from a generated concatenation of `claude/CLAUDE.md` + machine-local personalization) | — (built-in) |
 | **opencode** | OpenCode global instructions (`AGENTS.md` symlinked from `claude/CLAUDE.md`; `opencode.json` wires in machine-local personalization) | — (built-in) |
 | **grok** | Grok CLI machine-local personalization (`~/.grok/rules/`); instructions, skills and hooks are read by Grok from `~/.claude` | — (built-in) |
+| **windows-terminal** | Windows Terminal appearance on WSL2 (Dracula, UDEV Gothic, opacity), merged into Windows-side `settings.json`; installs the font | — (needs jq, curl, unzip) |
 
 ## Supported Platforms
 
@@ -183,6 +184,11 @@ for details. `bin/` changes should additionally be verified with
 ├── grok/
 │   ├── deploy.sh               # Symlinks CLAUDE.machine.md into ~/.grok/rules/
 │   └── README.md
+├── windows-terminal/
+│   ├── profile-defaults.json   # Appearance keys merged into profiles.defaults
+│   ├── dracula.json            # Color scheme (copy of dracula/windows-terminal, MIT)
+│   ├── deploy.sh               # Installs the font and merges into Windows Terminal's settings.json (WSL only)
+│   └── README.md
 ├── opencode/
 │   ├── opencode.json           # instructions: ["~/.claude/CLAUDE.machine.md"] (machine-local personalization)
 │   ├── deploy.sh               # Symlinks ~/.config/opencode/AGENTS.md → claude/CLAUDE.md, and opencode.json
@@ -342,6 +348,7 @@ See each tool's README for detailed configuration and troubleshooting:
 - [codex/README.md](codex/README.md) — Codex CLI global instructions (generated concatenation of claude/CLAUDE.md + machine-local personalization)
 - [opencode/README.md](opencode/README.md) — OpenCode global instructions, machine-local personalization
 - [grok/README.md](grok/README.md) — Grok CLI personalization and per-machine setup (folder trust, status line, Herdr)
+- [windows-terminal/README.md](windows-terminal/README.md) — Windows Terminal appearance (WSL2), what it changes on the Windows side and how to restore
 - [zsh/README.md](zsh/README.md) — shell setup, plugin management, aliases, version managers
 - [nvim/README.md](nvim/README.md) — editor setup, LSP servers, keybindings, plugins
 - [tmux/README.md](tmux/README.md) — multiplexer setup, Vim-style keybindings, clipboard

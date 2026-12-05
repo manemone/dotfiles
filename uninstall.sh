@@ -184,6 +184,13 @@ for _tool in $TOOLS; do
     skills) _skills_src="$KNOWN_SKILLS_SRC_skills" ;;
   esac
 
+  # windows-terminal edits files on the Windows side in place; there is no
+  # link or generated file to remove, which is not a forgotten arm.
+  if [ "$_tool" = "windows-terminal" ]; then
+    log_info "Nothing to remove for windows-terminal (see windows-terminal/README.md to restore)."
+    continue
+  fi
+
   if [ -z "$_links" ] && [ -z "$_generated" ] && [ -z "$_skills_src" ]; then
     log_warn "No link list defined for '$_tool'. Skipping."
     continue

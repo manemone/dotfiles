@@ -3,7 +3,7 @@
 ## 概要
 
 クロスプラットフォーム（macOS / Linux / WSL2）対応の dotfiles。mise でランタイムを固定し、
-各ツールディレクトリ（`zsh/` `nvim/` `tmux/` `bin/` `claude/` `skills/`）の `deploy.sh` が、配布実体
+各ツールディレクトリ（`zsh/` `nvim/` `tmux/` `bin/` `claude/` `skills/` `windows-terminal/` など）の `deploy.sh` が、配布実体
 （世代ディレクトリ + `current` シンボリックリンク。詳細は「デプロイの仕組み」節）を経由して
 ユーザーの `$HOME` に symlink を張ることで設定を配布する。
 
@@ -80,7 +80,7 @@
   対して実行しない（人間が明示的に指示したときは実行してよい）。**
   `HOME` を一時ディレクトリに差し替えるサンドボックス実行が許されるツールの範囲は無条件ではない。
   副作用が `$HOME` の外（システムパッケージのインストール）や外部ネットワークに及ぶツール
-  （`tmux` `zsh` `nvim`）は対象外であり、詳細と対象ツールの分類は `docs/design/` の
+  （`tmux` `zsh` `nvim` `windows-terminal`）は対象外であり、詳細と対象ツールの分類は `docs/design/` の
   「テスト方針（DOC-2608020715-b）」に従うこと。
   **個別の `<tool>/deploy.sh` は `--dry-run` 引数を解釈しない**（環境変数 `DRY_RUN=1` のみ見る）。
   `sh zsh/deploy.sh --dry-run` のように直接引数を渡しても無視され実際に書き換えが起きるため、
@@ -129,6 +129,7 @@
 | `codex/` | Codex CLI のグローバル指示（`~/.codex/AGENTS.md`）を、`claude/CLAUDE.md` + 人格のパーソナライズ（`CLAUDE.machine.md`）を連結生成した実ファイルから symlink で配る（基本構造は ADR DOC-2609072334、連結生成の理由は ADR DOC-2609162327 §6） |
 | `opencode/` | OpenCode のグローバル指示（`~/.config/opencode/AGENTS.md`）を `claude/CLAUDE.md` から symlink で配る（ADR DOC-2609072334）。加えて `opencode.json` で `instructions` を配り、マシンローカルな人格のパーソナライズを OpenCode にも効かせる（ADR DOC-2609162327 §5） |
 | `grok/` | Grok CLI へ、マシンローカルな人格のパーソナライズ（`CLAUDE.machine.md`）だけを `~/.grok/rules/` に symlink で配る。指示・スキル・フックは Grok が `~/.claude` から自分で読む（ADR DOC-2612040101） |
+| `windows-terminal/` | WSL2 から、Windows Terminal の見た目を Windows 側の `settings.json` へマージして配り、フォントも入れる。symlink は張らない |
 | `shared/` | 全 deploy スクリプトが共有するヘルパー（`helpers.sh`） |
 | `docs/` | このリポジトリ自体の設計文書・ADR・計画書・運用リファレンス。`design/`（現役の規約）・`adr/`（確定した技術決定の記録）・`planning/`（傘ブランチ計画書）・`reference/`（運用中に繰り返し引く事実）の4フォルダに分かれる。詳細は [docs/README.md](docs/README.md) を参照 |
 | `tools/` | このリポジトリ自体の開発を支援するツール（`doc-id` など）。`bin/` と異なり `$HOME` へは配布しない |
