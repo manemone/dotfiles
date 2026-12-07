@@ -218,8 +218,9 @@ commander には**絶対パス**で渡す（§6）。**commander が計画書へ
 
 要点（詳細は参照先）:
 
-- 既定は `SendMessage`。宛先は、§5 で `--label` に渡したラベルから作る `<ラベル> / 司令官` で、
+- 既定は `SendMessage`。宛先は、`ocw` が作成時に保存した commander の起動行の会話名（`<ラベル> / 司令官`）で、
   `ListAgents` に完全一致する行がちょうど1つあれば、その名前を使う
+  （読み方は `umbrella-orchestrator/SKILL.md` §5 の「2. 宛先の解決」）
 - 相談AI自身が `SendMessage` を呼べない（Codex / OpenCode 等）、commander が Codex /
   OpenCode、または宛先が1つに決まらないときだけ
   `herdr agent prompt <commander のペインID> "<本文>" --wait --timeout 10000`

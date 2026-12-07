@@ -1079,7 +1079,7 @@ Step 3 へ進まず `herdr pane read "$REVIEWER_PANE" --source detection --lines
 **送信は `umbrella-orchestrator/SKILL.md` §5「AI間送信手順（二段構え）」に従う**
 （正典はそちらにあり、本スキルは参照するだけで全文をコピーしない。背景・実測は
 ADR DOC-2609072215 参照）: **既定は `SendMessage`。** 宛先は、`$REVIEWER_PANE` の
-ワークスペースのラベルから作る `<ラベル> / レビュー` を `ListAgents` で引いて決める
+`ocw` が保存した reviewer の起動行の会話名を `ListAgents` で引いて決める
 （引き方は正典の「2. 宛先の解決」）。**自分（この Phase を実行している側）が
 `SendMessage` を呼べない（Codex / OpenCode 等で実行している）、レビュワーが Codex /
 OpenCode である、または宛先が1つに決まらない場合に限り**、次のフォールバックへ落ちる。
@@ -1486,7 +1486,7 @@ command -v ocw-meter >/dev/null && ocw-meter event phase.start --phase rereview_
      過去のラウンドを知らず、「後続ラウンド（ラウンド2以降）の新規 finding 閾値」を効かせる根拠がこの数字だけになる
 
 送信は Phase 2 Step 3 と同じく `umbrella-orchestrator/SKILL.md` §5「AI間送信手順
-（二段構え）」に従う（既定は `SendMessage`。宛先は Step 3 と同じく `<ラベル> / レビュー` を
+（二段構え）」に従う（既定は `SendMessage`。宛先は Step 3 と同じく、保存済みの起動行の会話名を
 `ListAgents` で引く。`SendMessage` を使えない理由があるときだけ以下のフォールバック）:
 
 ```bash

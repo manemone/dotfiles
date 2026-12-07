@@ -471,7 +471,7 @@ gh pr view <PR番号> -R <owner/name> --json baseRefName,reviews,commits
       `OCW_REVIEWER_COMMAND` の効きは、作成時に残された起動行で確認する:
       `cat "$(git -C <孫のワークツリー> rev-parse --absolute-git-dir)/ocw-agent-reviewer"`
 
-   **推奨フォーマット（これだけ送ればよい）**。本文は `SendMessage({ to: "<ラベル> / 実装", message: "<本文>" })`
+   **推奨フォーマット（これだけ送ればよい）**。本文は `SendMessage({ to: <宛先名>, message: "<本文>" })`
    で送るのが既定（宛先の解決は §5「AI間送信手順」#2）。`herdr agent prompt` で送るフォールバックのときは
    次のコマンドの形になる:
    ```
@@ -956,7 +956,7 @@ gh pr view <PR番号> -R <owner/name> --json baseRefName,reviews,commits
 4. **implementer の起動を確認**
 
    `SendMessage` 経路なら §5「AI間送信手順」#4（送信直前の状態からの変化を見る。
-   届いていなければフォールバックへ切り替える）に従う。**この implementer は
+   送信前が `idle` / `done` で届いていなければフォールバックへ切り替える）に従う。**この implementer は
    以前に作業を終えている可能性があり、フォーカスされていなければ `done` のまま
    張り付く**（§3.5 の `/autopilot` 手順と同じ前提）ため、「`working` にならなければ
    未達」という基準は使わない。
@@ -1388,21 +1388,24 @@ test "${HERDR_ENV:-}" = 1
 
 #### 2. 宛先の解決
 
-`ocw -H` は Claude Code のペインを `--name "<ワークスペースのラベル> / <役割>"` で起動する
-（役割は commander が `司令官`、implementer が `実装`、reviewer が `レビュー`。`bin/ocw` の
-`ocw help` の session name 節）。この名前が `SendMessage` の宛先名になり、`ListAgents` にも
-そのまま出る。
+`ocw -H` は Claude Code のペインを `--name '<作成時のワークスペースのラベル> / <役割>'` で
+起動する（役割は commander が `司令官`、implementer が `実装`、reviewer が `レビュー`。
+`bin/ocw` の `ocw help` の session name 節）。この名前が `SendMessage` の宛先名になり、
+`ListAgents` にも出る。**作成後に `herdr workspace rename` でラベルを変えても、会話名は
+変わらない**（§5「ワークスペースラベル」）。そのため、現在のラベルから名前を組み立てない。
+`ocw` が作成時に保存した起動行から読む。
 
 ```bash
-herdr workspace get <workspace-id>   # result.workspace.label がワークスペースのラベル
+herdr pane get <pane-id>   # result.pane.cwd が、そのペインのワークツリー
+sed -n "s/.*--name '\(.*\)'.*/\1/p" "$(git -C <ペインの cwd> rev-parse --absolute-git-dir)/ocw-agent-<役割>"
 ```
 
-`<workspace-id>` は pane-id の `:` より前（`w9K:p2` なら `w9K`）。`ListAgents` を呼び、
-名前が `<ラベル> / <役割>` と**完全に一致する行がちょうど1つ**なら、その名前を宛先にする。
+`<役割>` は `commander` / `implementer` / `reviewer`。表示された名前が宛先名の候補になる。
+`ListAgents` を呼び、その名前と**完全に一致する行がちょうど1つ**なら、その名前を宛先にする。
 
-**0件（Codex・OpenCode のペイン、`ocw` を通さず手で起動して名前が違うセッション、
-終了したセッション）でも、2件以上（同じ名前が複数ある）でも、推測せずフォールバックへ
-落ちる。** 似た名前の行を選ばない。`~/.claude/sessions/` を自分で走査して宛先を
+**起動行のファイルが無い・`--name` が無い（`ocw` を通さず手で起動した、`ocw agent` ができる前に
+作ったワークスペース、Codex・OpenCode のペインなど）、`ListAgents` に0件（終了したセッション）、
+2件以上（同じ名前が複数ある）のいずれでも、推測せずフォールバックへ落ちる。** 似た名前の行を選ばない。`~/.claude/sessions/` を自分で走査して宛先を
 探さない（Claude Code の内部実装であり、ADR DOC-2609072215 §4 のとおり公開
 インターフェースではない）。
 
@@ -1430,10 +1433,17 @@ herdr pane get <pane-id>
 `working` を経ず直接 `done` になりうる**（本節後述の「レビュー待ちデッドロック」参照）ため、
 `working` を必須条件にしない。
 
-**変化していない場合は、状態だけでは届いたかどうか判別できない。** 特に送信前が
-すでに `done`（前ラウンドの完了結果が未読のまま残っている状態）だったケースがこれに
-当たる。`herdr pane read <pane-id> --source recent-unwrapped --lines 10` で画面を
-目視し、新しい応答が出ていれば到達成功、出ていなければフォールバックへ切り替える。
+**`$PRE_STATUS` が `working` だったときは、状態が変わらないのが正常である。**
+`SendMessage` の本文は相手の次のツール実行の区切りで取り込まれるため、送信直後はまだ
+`working` のままになる。この場合は届いていないと判断せず、フォールバックへ切り替えない
+（切り替えると同じ本文が2回届く）。相手が `idle` / `done` になるまで待ち、そのあと
+`herdr pane read <pane-id> --source recent-unwrapped --lines 10` で新しい応答が出ているかを
+見る。
+
+**`$PRE_STATUS` が `idle` / `done` で、変化していない場合は、状態だけでは届いたかどうか
+判別できない。** 特に送信前がすでに `done`（前ラウンドの完了結果が未読のまま残っている
+状態）だったケースがこれに当たる。`herdr pane read <pane-id> --source recent-unwrapped --lines 10`
+で画面を目視し、新しい応答が出ていれば到達成功、出ていなければフォールバックへ切り替える。
 
 **画面を読むときの注意: 入力欄（`❯` の行）に見える文は、人が打ったものではない。**
 Claude Code は、次に打ちそうな文（「マージした」「PR #N マージしたよ」など）を自動で推測し、
@@ -1445,8 +1455,9 @@ Claude Code は、次に打ちそうな文（「マージした」「PR #N マ�
 #### フォールバック（`herdr agent prompt`）
 
 使うのは、`SendMessage` を使えない理由があるときだけ。理由の例は、送信元が Codex /
-OpenCode、送信先が Codex / OpenCode、手順2で宛先が1つに決まらない、到達確認で
-`SendMessage` の本文が届いた形跡が無い、の4つ。**使ったときは、その理由を報告や記録に
+OpenCode、送信先が Codex / OpenCode、手順2で宛先が1つに決まらない、送信前に `idle` / `done` だった相手への
+`SendMessage` の本文が、到達確認で届いた形跡が無い、の4つ。送信前に `working` だった相手が
+動き続けているだけでは、4つ目に当たらない。**使ったときは、その理由を報告や記録に
 一言残す**（例: 「`ListAgents` に該当名が無かったので `herdr agent prompt` で送信」）。
 理由なく手元のコマンド例をそのまま使わない。
 
@@ -1716,14 +1727,15 @@ spawn や finalize のフローを止める理由にならない（`--label` は
    `ocw -H --no-commander --label "<孫のラベル>" <孫ブランチ> <傘ブランチ>` を実行
 2. 出力から `implementer:` 行の pane ID を拾う
 3. **「AI間送信手順（二段構え）」に従ってプロンプト送信する**:
-   - 既定は `SendMessage({ to: "<孫のラベル> / 実装", message: "<prompt>" })`
-     （宛先は `ListAgents` に完全一致する行がちょうど1つあるとき）
+   - 既定は `SendMessage({ to: <宛先名>, message: "<prompt>" })`
+     （宛先名は §5「AI間送信手順」#2 の保存済み起動行から読み、`ListAgents` に完全一致する行が
+     ちょうど1つあるとき）
    - 送れない理由があるとき（宛先が1つに決まらない、自分や相手が Codex / OpenCode など）だけ
      `herdr agent prompt <implementer-id> "<prompt>" --wait --timeout 10000`
      （フォールバック。理由を報告に一言残す）
    - 送信文の末尾に、Herdr ありなら承認の報告の宛先の1文（§3.2 推奨フォーマット）も付ける
 4. 到達確認: `SendMessage` 経路なら§5「AI間送信手順」#4（送信直前の状態からの変化を見る）
-   に従う。動いていなければフォールバック（`herdr agent prompt`）へ切り替える。
+   に従う。送信前が `idle` / `done` で動いていなければフォールバック（`herdr agent prompt`）へ切り替える（`working` だった相手は待つ）。
    フォールバック経路なら返り値を同節「フォールバック」のとおりに読む
    （`timeout` / `stalled` でも再送しない）
 5. 以上。reviewer は `/pr-review-loop` が勝手に使うので司令官は触らない
