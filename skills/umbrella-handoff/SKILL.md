@@ -218,10 +218,13 @@ commander には**絶対パス**で渡す（§6）。**commander が計画書へ
 
 要点（詳細は参照先）:
 
-- 相談AI自身が `SendMessage` を呼べる Claude Code セッションで、かつ commander
-  ペインの `agent`（`herdr pane get <commander のペインID>`。値は §5 手順3 の出力の
-  `commander:` 行から取る）が `"claude"` であれば `SendMessage`
-- どちらかが満たされなければ `herdr agent prompt <commander のペインID> "<本文>" --wait --timeout 10000`
+- 既定は `SendMessage`。宛先は、`ocw` が作成時に保存した commander の起動行の会話名（`<ラベル> / 司令官`）で、
+  `ListAgents` に完全一致する行がちょうど1つあれば、その名前を使う
+  （読み方は `umbrella-orchestrator/SKILL.md` §5 の「2. 宛先の解決」）
+- 相談AI自身が `SendMessage` を呼べない（Codex / OpenCode 等）、commander が Codex /
+  OpenCode、または宛先が1つに決まらないときだけ
+  `herdr agent prompt <commander のペインID> "<本文>" --wait --timeout 10000`
+  （値は §5 手順3 の出力の `commander:` 行から取る。使った理由は人間への報告に一言添える）
   （返り値の読み方は `umbrella-orchestrator/SKILL.md` §5「フォールバック」。
   同 §3.2 の送信の注意点 — プロンプト全文を書き込まない、メタ指示を付けない、
   `timeout` / `stalled` でも同じ本文を再送しない — をそのまま踏む）

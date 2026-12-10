@@ -434,8 +434,8 @@ gh pr view <PR番号> -R <owner/name> --json baseRefName,reviews,commits
      （ペインの claude の会話名が `<ラベル> / 実装` で起動し、Claude アプリの会話タイトルと
      Herdr のラベルが揃う。書式・理由は §5「ワークスペースラベル」参照）
    - 起動した implementer ペインにプロンプトを送信する。**送信は §5「AI間送信手順
-     （二段構え）」に従う**（相手が Claude Code だと判別できれば `SendMessage`、
-     できなければ `herdr agent prompt`）
+     （二段構え）」に従う**（既定は `SendMessage`。宛先が `ListAgents` で1つに決まらないなど
+     理由があるときだけ `herdr agent prompt`）
 
    **⚠️ 送信の注意点（フォールバック経路 `herdr agent prompt`。このルールを破ると
    実装AIが動かない）**:
@@ -471,7 +471,9 @@ gh pr view <PR番号> -R <owner/name> --json baseRefName,reviews,commits
       `OCW_REVIEWER_COMMAND` の効きは、作成時に残された起動行で確認する:
       `cat "$(git -C <孫のワークツリー> rev-parse --absolute-git-dir)/ocw-agent-reviewer"`
 
-   **推奨フォーマット（これだけ送ればよい）**:
+   **推奨フォーマット（これだけ送ればよい）**。本文は `SendMessage({ to: <宛先名>, message: "<本文>" })`
+   で送るのが既定（宛先の解決は §5「AI間送信手順」#2）。`herdr agent prompt` で送るフォールバックのときは
+   次のコマンドの形になる:
    ```
    herdr agent prompt <pane-id> "計画書 <計画書の絶対パス> の「## 孫N用プロンプト」セクションのコードブロック内の指示に従って実装してください。実装が完了したら計画書末尾の指示に従ってPR作成・レビューまで自律的に進めてください。reviewerはdone状態で完了し完了通知は来ないので、待機して停止せず gh pr view をポーリングしてレビューの有無を確認してください。承認されてもマージせず、計画書の指示のとおり司令官のペイン <司令官のペインID> へ承認を報告してください。" --wait --timeout 10000
    ```
@@ -747,7 +749,7 @@ gh pr view <PR番号> -R <owner/name> --json baseRefName,reviews,commits
      指示なので、復帰メモ（§3.7）に書いて compact をまたいで保つ。消さなかった孫は、計画書の
      状況の備考に「残す指示あり」と書く
    - **消す前に**、孫のセッション ID を記録する（`ocw rm` でペインが消えると引けない）。手順は
-     §5「AI間送信手順」#2 の `herdr pane get <pane-id>` の `agent_session.value`。
+     `herdr pane get <pane-id>` の `result.pane.agent_session.value`。
      同じ出力の `agent` が `"claude"` のときだけ、消したあとの報告に
      `claude --resume <セッションID>` を添える（人間が後で孫に話を聞きたくなったときの入口。
      ワークツリーが無くても会話の履歴には戻れることを 2026-10-14 に実測した）。
@@ -933,10 +935,9 @@ gh pr view <PR番号> -R <owner/name> --json baseRefName,reviews,commits
 3. **implementer に最終PR作成プロンプトを送信**
    - implementer が `idle` または `done`（どちらも待機状態）であることを確認
      （手順2で起動したばかりなら `idle`）
-   - **送信は §5「AI間送信手順（二段構え）」に従う**（自分が `SendMessage` を呼べる
-     Claude Code セッションで、かつ implementer の `agent` が `"claude"` で
-     `agent_session.value` から `~/.claude/sessions/` を引ければ `SendMessage`、
-     どちらかを満たさなければ `herdr agent prompt`）
+   - **送信は §5「AI間送信手順（二段構え）」に従う**（既定は `SendMessage`。
+     implementer の宛先が `ListAgents` で1つに決まらないなど理由があるときだけ
+     `herdr agent prompt`）
    - 以下の情報を含むプロンプトを送信:
      - base: `<ベースブランチ>`、head: `<傘ブランチ名>`（ベースブランチは傘ブランチが追跡するリモートブランチから判定。`main`/`master` 等リポジトリごとに異なる）
      - 変更概要（孫PR番号、変更ファイル数、テスト結果）
@@ -955,7 +956,7 @@ gh pr view <PR番号> -R <owner/name> --json baseRefName,reviews,commits
 4. **implementer の起動を確認**
 
    `SendMessage` 経路なら §5「AI間送信手順」#4（送信直前の状態からの変化を見る。
-   届いていなければフォールバックへ切り替える）に従う。**この implementer は
+   送信前が `idle` / `done` で届いていなければフォールバックへ切り替える）に従う。**この implementer は
    以前に作業を終えている可能性があり、フォーカスされていなければ `done` のまま
    張り付く**（§3.5 の `/autopilot` 手順と同じ前提）ため、「`working` にならなければ
    未達」という基準は使わない。
@@ -1354,88 +1355,59 @@ test "${HERDR_ENV:-}" = 1
 ### AI間送信手順（二段構え）— 正典
 
 司令官が実装AI・レビューAIへ指示を送るときの正典手順。**`skills/pr-review-loop/SKILL.md`
-（Phase 2 Step 3・Phase 6 Step 4）はこの節を参照する。全文をコピーしない。**
+（Phase 2 Step 3・Phase 6 Step 4）と `skills/umbrella-handoff/SKILL.md` はこの節を参照する。
+全文をコピーしない。**
 背景・実測・却下案はADR DOC-2609072215を参照。このADRは dotfiles リポジトリの
 `docs/adr/` 配下にあり、配布された本スキル単体からは参照できない。
 
-**相手が Claude Code だと判別できるときは `SendMessage`、そうでなければ
-`herdr agent prompt`（herdr 0.9.0 以降）へ落ちる。**`SendMessage` はキーストローク注入
-ではないため、0.9.0 より前の `herdr pane run` + `send-keys Enter` 方式で起きた3つの事故
-（Enterが飛ばない・長文が途中で止まる・再送で2重に積まれる）は原理的に起きない。
-`herdr agent prompt` は貼り付けモードを守って本文と Enter を1回の送信として送るため、
-フォールバックでも同じ事故を仕様として避けている（§3.2 の送信の注意点）。
+**Claude Code 同士の送信は、既定で `SendMessage` を使う。** `herdr agent prompt`
+（herdr 0.9.0 以降）は、`SendMessage` を使えない理由があるときのフォールバックである。
+手元にコマンド例が `herdr agent prompt` しか無くても、先にこの節の「1. 判別」を通す。
+
+`SendMessage` を既定にする理由は2つある。
+
+- **相手の作業や手入力に割り込まない。** `SendMessage` は相手の入力欄に書き込まず、
+  メッセージは相手の次のツール実行の区切りで取り込まれる（`SendMessage` ツールの説明による）。
+  `herdr agent prompt` は相手の入力欄へ本文を貼り付けて Enter を送る。作業中の相手には
+  そのターンの終了後に1回処理される（ADR DOC-2609072215 §6.2 の実測）が、
+  人間がそのペインで入力している途中なら、入力欄で衝突しうる
+- **キーストローク注入の事故が起きない。** 0.9.0 より前の `herdr pane run` +
+  `send-keys Enter` 方式で起きた3つの事故（Enterが飛ばない・長文が途中で止まる・再送で
+  2重に積まれる）は原理的に起きない。`herdr agent prompt` は貼り付けモードを守って
+  本文と Enter を1回の送信として送るため、フォールバックでも同じ事故を仕様として
+  避けている（§3.2 の送信の注意点）
 
 #### 1. 判別
 
-**送信元（自分）**: 自分が `SendMessage` ツールを呼べる Claude Code セッションか。
-`SendMessage` は Claude Code 専用の機能であり、司令官・実装AI・レビューAI自身が
-Codex や OpenCode で動いている場合は呼び出せない。**呼べなければ、受信先が
-`claude` であっても即座にフォールバックへ落ちる。**
+次の2つを両方満たすときだけ、`SendMessage` で送る。
 
-**送信先**:
-
-```bash
-herdr pane get <pane-id>
-```
-
-の `agent` が `"claude"` かを見る。`"claude"` でなければ即座にフォールバックへ落ちる。
-
-**両方（送信元が `SendMessage` を呼べる・送信先の `agent` が `"claude"`）を満たした
-ときだけ次のステップへ進む。**
+- **送信元（自分）が `SendMessage` と `ListAgents` を呼べる Claude Code セッションである。**
+  Codex や OpenCode で動いているときは呼べないので、フォールバックへ落ちる
+- **送信先が Claude Code で、手順2で宛先が1つに決まる。** 送信先が Codex や OpenCode なら
+  `ListAgents` に出てこないので、手順2で自然にフォールバックへ落ちる
 
 #### 2. 宛先の解決
 
-`agent_session.value`（Claude Code のセッションUUID）を取り出し、
-`~/.claude/sessions/*.json` を走査してその UUID を `sessionId` に持つレコードを探し、
-`name`（`SendMessage` の宛先）を得る。
-
-**`status` フィールドはレコードが生きているかどうかを示さない。** 実測
-（2026-09-07、本セッション上の索引893レコード）では、845レコードがすでに終了した
-`pid` を指しており、そのうち複数レコードで同じ `sessionId` が重複していた（重複の
-大半で `name` が別々）。`status` だけで足切りすると、すでに終了した無関係なセッション
-（`SendMessage` の宛先を誤って解決してしまう）に一致しうる。**レコードの `pid` を
-実際に `kill -0` 相当で存命確認し、存命レコードがちょうど1件のときだけ採用する。**
-0件（存命レコードなし）でも2件以上（`sessionId` が存命セッション間で衝突しており
-どれが正しいか判別できない）でも、推測せずフォールバックへ落ちる。
+`ocw -H` は Claude Code のペインを `--name '<作成時のワークスペースのラベル> / <役割>'` で
+起動する（役割は commander が `司令官`、implementer が `実装`、reviewer が `レビュー`。
+`bin/ocw` の `ocw help` の session name 節）。この名前が `SendMessage` の宛先名になり、
+`ListAgents` にも出る。**作成後に `herdr workspace rename` でラベルを変えても、会話名は
+変わらない**（§5「ワークスペースラベル」）。そのため、現在のラベルから名前を組み立てない。
+`ocw` が作成時に保存した起動行から読む。
 
 ```bash
-UUID=$(herdr pane get <pane-id> | python3 -c "
-import json, sys
-d = json.load(sys.stdin)['result']['pane']
-print((d.get('agent_session') or {}).get('value', ''))
-")
-[ -n "$UUID" ] && python3 -c "
-import json, glob, os, sys
-uuid = '$UUID'
-matches = []
-for path in glob.glob(os.path.expanduser('~/.claude/sessions/*.json')):
-    try:
-        with open(path) as f:
-            rec = json.load(f)
-    except Exception:
-        continue
-    if rec.get('sessionId') != uuid:
-        continue
-    pid = rec.get('pid')
-    if not pid:
-        continue
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        continue
-    except OSError:
-        pass
-    matches.append(rec)
-if len(matches) == 1:
-    print(matches[0].get('name', ''))
-"
+herdr pane get <pane-id>   # result.pane.cwd が、そのペインのワークツリー
+sed -n "s/.*--name '\(.*\)'.*/\1/p" "$(git -C <ペインの cwd> rev-parse --absolute-git-dir)/ocw-agent-<役割>"
 ```
 
-**該当レコードが無い／ファイルが読めない／存命レコードが0件または2件以上
-（一意に決まらない）場合は、フォールバックへ落ちる。** 黙って失敗しない
-（`~/.claude/sessions/` は Claude Code の内部実装であり公開インターフェースでは
-ないため。ADR 上記 §4「既知のリスク」）。`os.kill(pid, 0)` は `ProcessLookupError`
-なら死亡、`PermissionError`（プロセスは存在するが権限がない）なら存命として扱う。
+`<役割>` は `commander` / `implementer` / `reviewer`。表示された名前が宛先名の候補になる。
+`ListAgents` を呼び、その名前と**完全に一致する行がちょうど1つ**なら、その名前を宛先にする。
+
+**起動行のファイルが無い・`--name` が無い（`ocw` を通さず手で起動した、`ocw agent` ができる前に
+作ったワークスペース、Codex・OpenCode のペインなど）、`ListAgents` に0件（終了したセッション）、
+2件以上（同じ名前が複数ある）のいずれでも、推測せずフォールバックへ落ちる。** 似た名前の行を選ばない。`~/.claude/sessions/` を自分で走査して宛先を
+探さない（Claude Code の内部実装であり、ADR DOC-2609072215 §4 のとおり公開
+インターフェースではない）。
 
 #### 3. 送信
 
@@ -1461,10 +1433,17 @@ herdr pane get <pane-id>
 `working` を経ず直接 `done` になりうる**（本節後述の「レビュー待ちデッドロック」参照）ため、
 `working` を必須条件にしない。
 
-**変化していない場合は、状態だけでは届いたかどうか判別できない。** 特に送信前が
-すでに `done`（前ラウンドの完了結果が未読のまま残っている状態）だったケースがこれに
-当たる。`herdr pane read <pane-id> --source recent-unwrapped --lines 10` で画面を
-目視し、新しい応答が出ていれば到達成功、出ていなければフォールバックへ切り替える。
+**`$PRE_STATUS` が `working` だったときは、状態が変わらないのが正常である。**
+`SendMessage` の本文は相手の次のツール実行の区切りで取り込まれるため、送信直後はまだ
+`working` のままになる。この場合は届いていないと判断せず、フォールバックへ切り替えない
+（切り替えると同じ本文が2回届く）。相手が `idle` / `done` になるまで待ち、そのあと
+`herdr pane read <pane-id> --source recent-unwrapped --lines 10` で新しい応答が出ているかを
+見る。
+
+**`$PRE_STATUS` が `idle` / `done` で、変化していない場合は、状態だけでは届いたかどうか
+判別できない。** 特に送信前がすでに `done`（前ラウンドの完了結果が未読のまま残っている
+状態）だったケースがこれに当たる。`herdr pane read <pane-id> --source recent-unwrapped --lines 10`
+で画面を目視し、新しい応答が出ていれば到達成功、出ていなければフォールバックへ切り替える。
 
 **画面を読むときの注意: 入力欄（`❯` の行）に見える文は、人が打ったものではない。**
 Claude Code は、次に打ちそうな文（「マージした」「PR #N マージしたよ」など）を自動で推測し、
@@ -1474,6 +1453,13 @@ Claude Code は、次に打ちそうな文（「マージした」「PR #N マ�
 人間の操作は、入力欄より上の会話の履歴と、`gh pr view` などの実物で確認する。
 
 #### フォールバック（`herdr agent prompt`）
+
+使うのは、`SendMessage` を使えない理由があるときだけ。理由の例は、送信元が Codex /
+OpenCode、送信先が Codex / OpenCode、手順2で宛先が1つに決まらない、送信前に `idle` / `done` だった相手への
+`SendMessage` の本文が、到達確認で届いた形跡が無い、の4つ。送信前に `working` だった相手が
+動き続けているだけでは、4つ目に当たらない。**使ったときは、その理由を報告や記録に
+一言残す**（例: 「`ListAgents` に該当名が無かったので `herdr agent prompt` で送信」）。
+理由なく手元のコマンド例をそのまま使わない。
 
 ```bash
 herdr agent prompt <pane-id> "<本文>" --wait --timeout 10000
@@ -1741,14 +1727,15 @@ spawn や finalize のフローを止める理由にならない（`--label` は
    `ocw -H --no-commander --label "<孫のラベル>" <孫ブランチ> <傘ブランチ>` を実行
 2. 出力から `implementer:` 行の pane ID を拾う
 3. **「AI間送信手順（二段構え）」に従ってプロンプト送信する**:
-   - 自分が `SendMessage` を呼べる Claude Code セッションで、かつ implementer の
-     `agent` が `"claude"` で `agent_session.value` から `~/.claude/sessions/` を
-     引けたら `SendMessage({ to: <name>, message: "<prompt>" })`
-   - それ以外は `herdr agent prompt <implementer-id> "<prompt>" --wait --timeout 10000`
-     （フォールバック）
+   - 既定は `SendMessage({ to: <宛先名>, message: "<prompt>" })`
+     （宛先名は §5「AI間送信手順」#2 の保存済み起動行から読み、`ListAgents` に完全一致する行が
+     ちょうど1つあるとき）
+   - 送れない理由があるとき（宛先が1つに決まらない、自分や相手が Codex / OpenCode など）だけ
+     `herdr agent prompt <implementer-id> "<prompt>" --wait --timeout 10000`
+     （フォールバック。理由を報告に一言残す）
    - 送信文の末尾に、Herdr ありなら承認の報告の宛先の1文（§3.2 推奨フォーマット）も付ける
 4. 到達確認: `SendMessage` 経路なら§5「AI間送信手順」#4（送信直前の状態からの変化を見る）
-   に従う。動いていなければフォールバック（`herdr agent prompt`）へ切り替える。
+   に従う。送信前が `idle` / `done` で動いていなければフォールバック（`herdr agent prompt`）へ切り替える（`working` だった相手は待つ）。
    フォールバック経路なら返り値を同節「フォールバック」のとおりに読む
    （`timeout` / `stalled` でも再送しない）
 5. 以上。reviewer は `/pr-review-loop` が勝手に使うので司令官は触らない

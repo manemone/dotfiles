@@ -76,6 +76,9 @@ description: "再起動の管制の会話（Herdr に常駐する Claude）の�
 - 対象が `blocked`（承認待ち・質問待ち）なら**送らない**。「その会話の承認を Claude アプリで返してください」と伝える。
   承認の代行はしない
 - 対象が `idle` / `done` なら、再起動で中断されたことを知らせる固定文を `herdr agent prompt <pane> "<文>" --wait --timeout 10000` で送る。
+  相手が作業中でない（`idle` / `done`）ときだけ送るので、作業に割り込む心配が小さい。
+  そのため、この送信は `herdr agent prompt` のままにする
+  （`umbrella-orchestrator` §5 の既定は `SendMessage` だが、この送信は理由があるときに当たる）。
   文は `bin/herdr-resume` の `RESUME_TEXT`（作業の続き）／`CRON_TEXT`（巡回の再登録）と同じ趣旨にする: 再起動で中断された・
   直前の操作の完了を確かめてから続ける・巡回は消えているので登録し直す・承認が要る操作は承認を待つ
 - `timeout` / `stalled` でも**再送しない**（届いているかもしれず、2重に積む）。結果をそのまま伝える

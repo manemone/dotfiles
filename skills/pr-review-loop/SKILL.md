@@ -1066,16 +1066,9 @@ done
 抜けたあとの `STATUS` が `idle` / `done` でなければ（`unknown` のまま、または `blocked`）、
 Step 3 へ進まず `herdr pane read "$REVIEWER_PANE" --source detection --lines 10` で画面を確認する。
 
-**起動したあとは `$REVIEWER_AGENT` を読み直す。** Phase 0 の時点でエージェントがいなかった
-（`ocw -H` が作ったまま）と `$REVIEWER_AGENT` は空のままで、Step 3 と Phase 6 の
-`SendMessage` の条件（「`$REVIEWER_AGENT` が `claude`」）が成り立たず、毎ラウンド
-`herdr agent prompt` に落ちる。`ocw agent` / `herdr agent start` / `pane run` のどれで
-起動した場合も、起動待ちが終わったら Phase 0 と同じ手順で `agent` を取り直して更新する
-（Phase 6 の再依頼も Step 2 を通るので、ここに置けば両方に効く）:
-
-```bash
-herdr pane get "$REVIEWER_PANE" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['result']['pane'].get('agent') or '')"
-```
+**起動直後は `ListAgents` にレビュワーの名前がまだ出ないことがある。** Step 3 の宛先の解決は
+送信のたびに `ListAgents` を引き直すので、ここで何かを保存し直す必要はない。名前が出ていないまま
+送る場合は、数秒おいて引き直し、それでも出なければ Step 3 のフォールバックへ落ちる。
 
 ### Step 3: 依頼を送信
 
@@ -1085,12 +1078,12 @@ herdr pane get "$REVIEWER_PANE" | python3 -c "import json,sys; d=json.load(sys.s
 
 **送信は `umbrella-orchestrator/SKILL.md` §5「AI間送信手順（二段構え）」に従う**
 （正典はそちらにあり、本スキルは参照するだけで全文をコピーしない。背景・実測は
-ADR DOC-2609072215 参照）: **自分（この Phase を実行している側）が `SendMessage` を
-呼べる Claude Code セッションで**、かつ `$REVIEWER_AGENT` が `claude` で
-`$REVIEWER_PANE` の `agent_session.value` から `~/.claude/sessions/` を引けたら
-`SendMessage` を使う。自分が `SendMessage` を呼べない（Codex / OpenCode 等で実行
-している）、`$REVIEWER_AGENT` が `claude` 以外、または索引が引けない場合は次の
-フォールバックへ落ちる。
+ADR DOC-2609072215 参照）: **既定は `SendMessage`。** 宛先は、`$REVIEWER_PANE` の
+`ocw` が保存した reviewer の起動行の会話名を `ListAgents` で引いて決める
+（引き方は正典の「2. 宛先の解決」）。**自分（この Phase を実行している側）が
+`SendMessage` を呼べない（Codex / OpenCode 等で実行している）、レビュワーが Codex /
+OpenCode である、または宛先が1つに決まらない場合に限り**、次のフォールバックへ落ちる。
+フォールバックを使ったときは、その理由を Phase 2 の記録（PR コメントや報告）に一言残す。
 
 ```bash
 herdr agent prompt "$REVIEWER_PANE" "以下を読んでPRレビューを実行してください。レビュー指示: $REVIEW_REQUEST" --wait --timeout 10000
@@ -1493,9 +1486,8 @@ command -v ocw-meter >/dev/null && ocw-meter event phase.start --phase rereview_
      過去のラウンドを知らず、「後続ラウンド（ラウンド2以降）の新規 finding 閾値」を効かせる根拠がこの数字だけになる
 
 送信は Phase 2 Step 3 と同じく `umbrella-orchestrator/SKILL.md` §5「AI間送信手順
-（二段構え）」に従う（自分が `SendMessage` を呼べる Claude Code セッションで、かつ
-`$REVIEWER_AGENT` が `claude` で宛先セッションが解決できれば `SendMessage`、
-どちらかを満たさなければ以下のフォールバック）:
+（二段構え）」に従う（既定は `SendMessage`。宛先は Step 3 と同じく、保存済みの起動行の会話名を
+`ListAgents` で引く。`SendMessage` を使えない理由があるときだけ以下のフォールバック）:
 
 ```bash
 herdr agent prompt "$REVIEWER_PANE" "PR #$PR 再レビュー依頼。レビュー指示: $REVIEW_REQUEST 全指摘に対応コメント書きました。前回レビュー対象: $HEAD_SHA → 現HEAD: $NEW_HEAD_SHA。ラウンド$NEXT_ROUND" --wait --timeout 10000
@@ -1549,7 +1541,7 @@ done
    **消えなかったら、作り直さず従来どおり同じ会話に再依頼する**（手順3をやらず、下の送信へ進む）。
    強制的に閉じない（`herdr pane close` はペインごと消え、`reviewer` ラベルが失われる）
 3. 起動し直す。ペインはシェルだけになっているので、Phase 2 Step 2 の「`ocw agent` での起動」→
-   「起動コマンドの決定」→ 主経路 / フォールバックの順で起動し、末尾の `$REVIEWER_AGENT` の読み直しまで行う
+   「起動コマンドの決定」→ 主経路 / フォールバックの順で起動する
 4. 新しいレビュワーへの最初の依頼は、**Step 3 と同じ文言で始め**、前回SHA・ラウンド・読み方を足す。
    文言の頭を変えない理由: ocw-meter や使用量の集計（`by_unit.py` など）は、会話の最初の発話の
    「PRレビューを実行してください」でレビュワーのセッションを見分けるので、「再レビュー依頼」で始めると
