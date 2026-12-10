@@ -224,7 +224,11 @@ SETTINGS_DST="$CLAUDE_DIR/settings.json"
 # permissions.allow entries carried over from <existing> to stdout.
 # List-valued keys within "permissions" (allow, deny, ask) from <machine>
 # are concatenated onto <base>, and so are those of "autoMode" (allow,
-# soft_deny, hard_deny, environment; "$defaults" stays first); every other
+# soft_deny, hard_deny, environment; "$defaults" stays first). "hooks" is
+# concatenated per event name: <machine>'s entries go after <base>'s, and an
+# entry equal (as JSON) to one already there is skipped — so a machine-side
+# hooks.PreToolUse can never drop the base git-guard.sh wiring (issue #117),
+# and there is no way to remove a base hook from <machine>. Every other
 # key uses shallow .update() semantics (machine wins). <existing>'s permissions.allow is then merged in
 # on top of that (deduplicated, order-preserving) — this is the only thing
 # read from <existing>.
@@ -266,6 +270,18 @@ if machine_path:
                             seen.add(item)
                 else:
                     merged[key][subkey] = machine[key][subkey]
+        elif key == 'hooks' and isinstance(merged.get(key), dict) and isinstance(machine[key], dict):
+            for event in machine[key]:
+                if isinstance(merged[key].get(event), list) and isinstance(machine[key][event], list):
+                    # Hook entries are dicts (unhashable): compare as canonical JSON.
+                    seen = {json.dumps(e, sort_keys=True) for e in merged[key][event]}
+                    for entry in machine[key][event]:
+                        entry_key = json.dumps(entry, sort_keys=True)
+                        if entry_key not in seen:
+                            merged[key][event].append(entry)
+                            seen.add(entry_key)
+                else:
+                    merged[key][event] = machine[key][event]
         elif key in merged and isinstance(merged[key], dict) and isinstance(machine[key], dict):
             merged[key].update(machine[key])
         else:
