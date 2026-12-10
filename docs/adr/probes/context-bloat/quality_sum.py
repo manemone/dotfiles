@@ -1,10 +1,12 @@
 # quality.py の出力を、PR の規模（追加行数+削除行数）の帯ごとに、実装途中の compact の有無で比べる
 # （ADR DOC-2610142337 §4・§8）。compact をする PR は大きい作業に偏るので、規模を揃えないと比べられない。
-# 使い方: python3 -I quality.py > q.txt; python3 -I quality_sum.py q.txt [締め日 YYYY-MM-DD]
-# 締め日より前に作られた PR だけを数える（後から足された PR で数字が動かないように）。規模は gh から取る。
+# 使い方: python3 -I quality.py > q.txt; python3 -I quality_sum.py q.txt [締め YYYY-MM-DD か YYYY-MM-DDTHH:MM:SSZ]
+# 締めより前に作られた PR だけを数える。締めには quality.py を回し始めた時刻を渡す（それより後に作られた PR を
+# 外し、比べる PR の集合を固定するため）。固定されるのは集合だけで、投稿数・指摘数・規模は回した時点の gh の値。
 # 同じ PR を指す行（改名前のリポ名を含む）は1本に数える。投稿数か指摘数が "-" の行は除く。
 import json,subprocess,sys,statistics as st
-until=(sys.argv[2] if len(sys.argv)>2 else '9999-12-31')+'T00:00:00Z'
+until=sys.argv[2] if len(sys.argv)>2 else '9999-12-31'
+if len(until)==10: until+='T00:00:00Z'
 def gh(*a):
     for _ in range(3):
         r=subprocess.run(['gh',*a],capture_output=True,text=True,timeout=300)

@@ -128,15 +128,17 @@ ADR DOC-2610131214 は、実装の孫の compact の区切りを「レビュー�
 
 ```bash
 python3 -I docs/adr/probes/context-bloat/quality.py > q.txt   # 手元で約35分（PR ごとに gh を2回呼ぶ）
-python3 -I docs/adr/probes/context-bloat/quality_sum.py q.txt 2026-12-11
+python3 -I docs/adr/probes/context-bloat/quality_sum.py q.txt 2026-12-10T11:42:00Z
 ```
 
 - `quality.py` は既定の開始日 2026-10-13 のまま回した。ワークツリー名に `-NN-` を含み、`gh pr create` で PR を
-  作った会話が 715 件（PR は 713 本）あった。「compact 有り」は、最初の `gh pr create` より前に手動の compact
+  作った会話が 714 件（PR は 713 本）あった。「compact 有り」は、最初の `gh pr create` より前に手動の compact
   （`compact_boundary` の trigger が manual）が1回以上ある PR である
 - `quality_sum.py`（この測定で足した）は、同じ PR を指す行（改名前のリポ名で出た行を含む）を1本にし、
-  投稿数か指摘数が取れなかった行を除き、2026-12-11 より前に作られた PR だけを残す。残りは 691 本で、うち
-  compact 有りが 106 本。§4 の目安の 10 本を大きく超えていた
+  投稿数か指摘数が取れなかった行を除き、`quality.py` を回し始めた 2026-12-10T11:42:00Z より前に作られた
+  PR だけを残す。残りは 691 本で、うち compact 有りが 106 本。§4 の目安の 10 本を大きく超えていた
+- 締めの時刻で固定されるのは比べる PR の集合だけである。投稿数・指摘数・変更行数は回した時点の値なので、
+  あとで回し直すと、その後にレビューが足された PR の分だけ数字が動く
 - 対象は dotfiles と、非公開のリポ 7 つの PR である。compact 有りの PR は大半が非公開のリポ 3 つに集まる
   （dotfiles は 1 本だけ）
 - 期間の途中の 2026-11-03 に、閾値と回数の上限が変わった（ADR DOC-2611032102）。この測定は変更の前後を分けていない
