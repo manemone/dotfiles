@@ -43,6 +43,7 @@
 | なぜ他人の PR 群のレビューと自分の PR 群のレビュー依頼を今のスキル構成にしたかを知る | [adr/DOC-2609270420_multi-repo-pr-review-skills.md](adr/DOC-2609270420_multi-repo-pr-review-skills.md) | `pr-group-review`（レビュワー用）と `pr-group-request`（依頼者用）の線引き・レビュー状態の置き場所・自己完結 HTML のまとめ・COMMENT のみの投稿と権限に止められたときの振る舞いの決定と、却下した案 |
 | なぜ複数リポにまたがる作業の入口と傘の進め方を今の形にしたかを知る | [adr/DOC-2610081412_cross-repo-task-intake.md](adr/DOC-2610081412_cross-repo-task-intake.md) | 入口スキル `task-intake` の判断の3軸と振り分け・司令官の置き場・リポ間の役割分担・軽いハンドオフ・複数リポの傘（他リポの孫は既定ブランチへ PR しマージは人間）の決定と、却下した案 |
 | なぜ既定ブランチへのマージを、リポごとの宣言があるときだけ AI に任せるようにしたかを知る | [adr/DOC-2611261545_default-branch-merge-opt-in.md](adr/DOC-2611261545_default-branch-merge-opt-in.md) | 宣言（`.claude/pr-review.yml` の `default_branch_merge: auto`）の書き場所と読む版・自動マージの条件・マージする主体・フックの新しい判定表と `timeout` の配分・却下した案 |
+| machine 設定の `hooks` が配布物の `hooks` にどう合わさるか（連結され、machine 設定からは外せない）とその理由を知る | [adr/DOC-2612102046_machine-hooks-concat.md](adr/DOC-2612102046_machine-hooks-concat.md) | 連結の規則（イベントごと・重複除去）、`git-guard.sh` が消えた不具合（issue #117）、却下した案 |
 | なぜ孫の PR を承認後も孫がマージせず、傘の司令官がマージするようにしたかを知る | [adr/DOC-2610130212_commander-merges-grandchildren.md](adr/DOC-2610130212_commander-merges-grandchildren.md) | `pr-review-loop` がどの PR もマージしない形・司令官のマージ条件・巡回 cron を30分にした理由・ADR DOC-2609121719 との関係 |
 | `ocw-meter` のイベントスキーマを調べる | [reference/DOC-2608021229-c_ocw-meterイベントスキーマ.md](reference/DOC-2608021229-c_ocw-meterイベントスキーマ.md) | 全 event_type・全フィールド・費用計算式の一次情報源 |
 | LLM費用のベースラインを測る手順を知る | [reference/DOC-2608021229-b_LLM費用観測ベースライン計測手順.md](reference/DOC-2608021229-b_LLM費用観測ベースライン計測手順.md) | 実PR 5〜10本での計測手順 |
@@ -123,6 +124,7 @@
 | DOC-2610310237 | [quota-per-pct-estimate.md](adr/DOC-2610310237_quota-per-pct-estimate.md) | 週の上限の 1% あたりのトークンを推定する方法・「測れない」の基準・誤差の要因（`ocw-meter report --quota-per-pct`） |
 | DOC-2611010251 | [transcript-retention-days.md](adr/DOC-2611010251_transcript-retention-days.md) | Claude Code の transcript の保持期間 `cleanupPeriodDays` を 90 日にした決定。ingest 前に transcript が消えた欠落の仕組み・自動の取り込みの「保険」である理由・ディスク使用量の実測と 30/90/180/365 の比較・`0` が検証エラーである出典・`settings.machine.json` での上書き |
 | DOC-2612050828 | [windows-terminal-appearance.md](adr/DOC-2612050828_windows-terminal-appearance.md) | Windows Terminal の見た目を、`settings.json` の `profiles.defaults` と配色へのマージで配る決定。symlink・JSON フラグメント・手順のみを却下した理由、フォントのユーザー単位インストール、`HOME` を差し替えた実行でスキップする理由 |
+| DOC-2612102046 | [machine-hooks-concat.md](adr/DOC-2612102046_machine-hooks-concat.md) | `settings.machine.json` の `hooks` を配布物の `hooks` にイベント名ごとに連結する決定（issue #117）。JSON として等しいエントリは重複させない・machine 設定から配布物のフックを外す手段は作らない・警告だけを出す案と無効化の一覧を用意する案の却下理由を記録 |
 
 ### planning/ — ロードマップ・計画
 
