@@ -915,6 +915,16 @@ scenario_claude_settings_machine_merge() {
   "smokeTestMarker": "smoke-test-value",
   "autoMode": {
     "allow": ["smoke-machine-allow-sentence"]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {"matcher": "Bash", "hooks": [{"type": "command", "command": "echo smoke-machine-hook"}]},
+      {"matcher": "Bash", "hooks": [{"timeout": 25, "command": "\"$HOME/.claude/hooks/git-guard.sh\"", "type": "command"}]}
+    ],
+    "SessionStart": [
+      {"matcher": "*", "hooks": [{"type": "command", "command": "echo smoke-session-start"}]}
+    ],
+    "Stop": null
   }
 }
 JSONEOF
@@ -943,6 +953,33 @@ PYEOF
     pass "machine 側の autoMode.allow が配布物の \$defaults 付き allow に連結される"
   else
     fail "machine 側の autoMode.allow が配布物の \$defaults 付き allow に連結される"
+  fi
+
+  # hooks はイベントごとに連結される(issue #117)。machine 側が PreToolUse を
+  # 持っても配布物の git-guard.sh の登録が消えないことが要。machine 側には
+  # 配布物と同じ git-guard.sh のエントリ(キーの順だけ違う)も入れてあり、
+  # 1件に畳まれること・machine 側だけのイベントが足されること・machine 側が
+  # 触れないイベントと、配列でない値(null)を書いたイベント(Stop)は配布物の
+  # ままであることも同時に見る。
+  if python3 - "$sbx/.claude/settings.json" "$copy_dir/claude/settings.json" <<'PYEOF'; then
+import json, sys
+got = json.load(open(sys.argv[1]))["hooks"]
+base = json.load(open(sys.argv[2]))["hooks"]
+pre = got["PreToolUse"]
+guard = [e for e in pre if any("git-guard.sh" in h.get("command", "") for h in e["hooks"])]
+ok = (
+    pre[:len(base["PreToolUse"])] == base["PreToolUse"]
+    and len(guard) == 1
+    and pre[-1]["hooks"][0]["command"] == "echo smoke-machine-hook"
+    and len(pre) == len(base["PreToolUse"]) + 1
+    and got["SessionStart"][0]["hooks"][0]["command"] == "echo smoke-session-start"
+    and all(got[ev] == base[ev] for ev in base if ev != "PreToolUse")
+)
+sys.exit(0 if ok else 1)
+PYEOF
+    pass "machine 側の hooks がイベントごとに連結され、配布物の git-guard.sh が残り重複しない"
+  else
+    fail "machine 側の hooks がイベントごとに連結され、配布物の git-guard.sh が残り重複しない"
   fi
 
   # smokeTestMarker の有無だけでは、settings.machine.json を「マージ」でなく

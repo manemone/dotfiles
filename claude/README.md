@@ -127,7 +127,7 @@ Grok も `~/.claude/CLAUDE.md` を自分で読むので、影響は Grok にも�
 ### 3.2 settings.json
 
 Claude Code の設定ファイル。以下の汎用設定を含む（マシン固有の `additionalDirectories`、
-`hooks`（git-guard フックを除く。§3.5参照）は**意図的に除外**。`permissions.allow` は
+`hooks`（git-guard などの配布物のフックを除く。§3.5参照。machine 側の `hooks` は配布物に連結される — §4.3）は**意図的に除外**。`permissions.allow` は
 リポジトリ側のベース設定には分類器対策の狭いルール（`mkdir -p` / `chmod +x` /
 一時ディレクトリの `rm -r`。§3.5・ADR §3.3/§3.5参照）と、司令官と実装の孫が自分のペインだけを compact する
 `ocw self-compact`（ADR DOC-2610130913。`herdr agent prompt` 全般は許していない）のみ含む。deploy 時には、これに加えて学習済みの分が自動的に
@@ -360,11 +360,9 @@ force push は無音で通る。**`Bash(git push *--force*)` のように空白�
 
 **無効化したいとき:**
 
-`settings.machine.json`（固定パスの実体）に `hooks.PreToolUse` を定義すると、`claude/deploy.sh` の
-浅い `update()` マージによりベース側の `hooks.PreToolUse`（本フックの配線）が丸ごと
-上書きされる（§4.3・ADR §3.6 参照）。恒久的に無効化したい場合は、machine.json に
-空配列 `"PreToolUse": []` を持つ `hooks` を書くか、リポジトリ側の `claude/settings.json` から
-`hooks.PreToolUse` を削除する。
+machine 設定（`settings.machine.json`）の `hooks` は配布物の `hooks` にイベントごとに**連結**されるので（§4.3）、
+machine 設定からは無効化できない（`"PreToolUse": []` を書いても配布物のエントリは残る）。
+無効化したい場合は、リポジトリ側の `claude/settings.json` から `hooks.PreToolUse` の該当エントリを削除する。
 
 無効化すると、**AI が `main`/`master` への PR をマージすることを機械的に止める手段が
 無くなる**（`gh pr merge` は `permissions` のグロブで表現できないため保険が無い）。
@@ -388,8 +386,8 @@ PostToolUse フック）は、**`OCW_ROLE=implementer` のペインでだけ**�
 - テストは `tests/compact_reminder_test.sh`。**実機で `additionalContext` が孫の文脈に届くかは未検証**
   （デプロイ後に確認する。閾値 150,000 の根拠は ADR [DOC-2611032102](../docs/adr/DOC-2611032102_self-compact-rules-revision.md)。ADR [DOC-2610142359](../docs/adr/DOC-2610142359_implementer-compact-reminder-hook.md) §4）
 
-無効化するには、リポジトリ側の `claude/settings.json` から `hooks.PostToolUse` を削除する
-（machine 設定で `hooks.PostToolUse` を空配列にしても同じ。§3.5 の無効化と同様の浅いマージ）。
+無効化するには、リポジトリ側の `claude/settings.json` から `hooks.PostToolUse` の該当エントリを削除する
+（machine 設定の `hooks` は連結されるので、machine 設定からは無効化できない。§3.5・§4.3）。
 
 ## 4. Customization — マシン固有設定の追加
 
@@ -474,6 +472,7 @@ cd ~/.dotfiles && ./deploy-all.sh --only claude
 - `settings.json`（ベース）の上に `settings.machine.json` を shallow merge
 - `permissions` 内のリストキー（`allow`, `deny`, `ask`）は**結合**（重複除去、machine 側の項目が末尾に追加）
 - `autoMode` 内のリストキー（`allow`, `soft_deny`, `hard_deny`, `environment`）も**結合**（重複除去、machine 側の項目が末尾に追加）。machine 側からは、配布物の許可の文や先頭の `"$defaults"` を取り除けない（生成物 `~/.claude/settings.json` を直接編集して消しても、次の deploy で配布物の内容に戻る。恒久的に外すには、配布物 `claude/settings.json` 側を変える）
+- `hooks` はイベント名ごとに**結合**（JSON として等しいエントリは重複除去、machine 側のエントリが末尾に追加。§4.3）。machine 側からは配布物のフックを取り除けない（配布物が持つイベントに `null` などの配列でない値を書いても、`hooks` 自体を `null` にしても無視される）
 - それ以外のキーは machine 側の値で上書き
 
 > **⚠️ ここで足した `allow` は、後で `settings.machine.json` から行を削除しても取り消せない。**
@@ -503,6 +502,16 @@ cd ~/.dotfiles && ./deploy-all.sh --only claude
   }
 }
 ```
+
+machine 設定の `hooks` は、配布物の `hooks` に**イベント名ごとに連結**される（machine 側のエントリが配布物の後ろに
+足される）。JSON として等しいエントリは重複させない。そのため machine 側に `PreToolUse` を書いても、配布物の
+`git-guard.sh`（§3.5）の登録は消えない。キーの順だけが違うエントリは等しいとみなすが、`timeout` などの値が1つでも
+違えば別のエントリとして両方が登録される（同じスクリプトが2回走る）ので、配布物と同じフックを machine 側へ
+書き写さないこと（issue #117 の修正前の暫定対処として写しを持っているマシンは、写しを消してよい）。
+
+逆に、machine 設定から配布物のフックを外す手段は無い。外したい用途は今のところ無いので仕組みを作っていない。
+必要になったら、無効化するエントリの一覧のような別の仕組みで扱う（ADR
+[DOC-2612102046](../docs/adr/DOC-2612102046_machine-hooks-concat.md)）。
 
 > **注意**: Herdr の `herdr-agent-state.sh` hook が必要な場合は、これを含めてください。
 
