@@ -228,7 +228,8 @@ SETTINGS_DST="$CLAUDE_DIR/settings.json"
 # concatenated per event name: <machine>'s entries go after <base>'s, and an
 # entry equal (as JSON) to one already there is skipped — so a machine-side
 # hooks.PreToolUse can never drop the base git-guard.sh wiring (issue #117),
-# and there is no way to remove a base hook from <machine>. Every other
+# and there is no way to remove a base hook from <machine> (a non-dict
+# "hooks" or a non-list value for an event <base> has is ignored). Every other
 # key uses shallow .update() semantics (machine wins). <existing>'s permissions.allow is then merged in
 # on top of that (deduplicated, order-preserving) — this is the only thing
 # read from <existing>.
@@ -270,9 +271,16 @@ if machine_path:
                             seen.add(item)
                 else:
                     merged[key][subkey] = machine[key][subkey]
-        elif key == 'hooks' and isinstance(merged.get(key), dict) and isinstance(machine[key], dict):
+        elif key == 'hooks' and isinstance(merged.get(key), dict):
+            # A non-dict machine "hooks" (null, [], ...) or a non-list value
+            # for an event <base> wires up is ignored: either would otherwise
+            # silently drop base hooks such as git-guard.sh.
+            if not isinstance(machine[key], dict):
+                continue
             for event in machine[key]:
-                if isinstance(merged[key].get(event), list) and isinstance(machine[key][event], list):
+                if isinstance(merged[key].get(event), list):
+                    if not isinstance(machine[key][event], list):
+                        continue
                     # Hook entries are dicts (unhashable): compare as canonical JSON.
                     seen = {json.dumps(e, sort_keys=True) for e in merged[key][event]}
                     for entry in machine[key][event]:

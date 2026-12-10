@@ -923,7 +923,8 @@ scenario_claude_settings_machine_merge() {
     ],
     "SessionStart": [
       {"matcher": "*", "hooks": [{"type": "command", "command": "echo smoke-session-start"}]}
-    ]
+    ],
+    "Stop": null
   }
 }
 JSONEOF
@@ -958,7 +959,8 @@ PYEOF
   # 持っても配布物の git-guard.sh の登録が消えないことが要。machine 側には
   # 配布物と同じ git-guard.sh のエントリ(キーの順だけ違う)も入れてあり、
   # 1件に畳まれること・machine 側だけのイベントが足されること・machine 側が
-  # 触れないイベントは配布物のままであることも同時に見る。
+  # 触れないイベントと、配列でない値(null)を書いたイベント(Stop)は配布物の
+  # ままであることも同時に見る。
   if python3 - "$sbx/.claude/settings.json" "$copy_dir/claude/settings.json" <<'PYEOF'; then
 import json, sys
 got = json.load(open(sys.argv[1]))["hooks"]
