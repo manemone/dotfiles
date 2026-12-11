@@ -119,7 +119,7 @@ exit 0
         # 操作は1つで、スクリプトを呼んでから同じ wsl.exe の起動の中で netuse-boot へ進む
         self.assertRegex(
             r.stdout,
-            r"-u root -- env HOME=\S+ sh -c \"\S*powershell\.exe -NoProfile -ExecutionPolicy Bypass -File C:/dir/map\.ps1; "
+            r"-u root -- env HOME=\S+ sh -c \"timeout 60 \S*powershell\.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:/dir/map\.ps1 </dev/null; "
             r"exec \S+/rebootctl netuse-boot //nas/share ",
         )
         self.assertEqual(r.stdout.count("-Action $action"), 1)
@@ -133,9 +133,20 @@ exit 0
         r = self.run_ctl("setup")
         self.assertNotIn("netuse-boot //", r.stdout)
         self.assertNotIn("NAS には届かない", r.stdout)
-        # タスクの引数へ入れられないパスは断る
-        r = self.run_ctl("setup", extra_env={**both, "REBOOTCTL_NAS_MAP_SCRIPT": "C:/a b/map.ps1"})
-        self.assertEqual(r.returncode, 2)
+        # \ 区切りのパスは / に直して埋め込む（sh -c が \ を消すため）。管理共有の末尾の $ は通る
+        r = self.run_ctl("setup", extra_env={"REBOOTCTL_NAS_UNC": "\\\\nas\\c$", "REBOOTCTL_NAS_MAP_SCRIPT": "C:\\dir\\map.ps1"})
+        self.assertIn("-File C:/dir/map.ps1 ", r.stdout)
+        self.assertIn("netuse-boot //nas/c$ ", r.stdout)
+        # sh -c の中で壊れるパス・UNC は、動かない操作を表示せず断る
+        for key, bad in (
+            ("REBOOTCTL_NAS_MAP_SCRIPT", "C:/a b/map.ps1"),
+            ("REBOOTCTL_NAS_MAP_SCRIPT", "C:/dir(1)/map.ps1"),
+            ("REBOOTCTL_NAS_UNC", "\\\\nas\\R&D"),
+            ("REBOOTCTL_NAS_UNC", "\\\\nas\\my share"),
+        ):
+            r = self.run_ctl("setup", extra_env={**both, key: bad})
+            self.assertEqual(r.returncode, 2, bad)
+            self.assertNotIn("-Action", r.stdout, bad)
         self.assertNotIn("powershell", self.calls_text())
 
     def test_netuse_only_checks_reach_and_never_fails_boot(self) -> None:
@@ -194,18 +205,37 @@ exit 0
         for cmd in ("pause", "resume", "status", "setup"):
             out = seen(cmd, extra_env={"REBOOTCTL_TASK_NAME": "pc-boot"})
             self.assertIn("pc-boot", out, cmd)
-            self.assertNotIn("dotfiles-reboot-recovery", out, cmd)
+            if cmd == "setup":  # 登録・確かめ・外す行は新しい名前。既定の名前は「先に外す」案内にだけ出る
+                self.assertIn("Register-ScheduledTask -TaskName 'pc-boot'", out)
+                self.assertNotIn("Register-ScheduledTask -TaskName 'dotfiles-reboot-recovery'", out)
+                self.assertIn("Unregister-ScheduledTask -TaskName 'dotfiles-reboot-recovery'", out)
+            else:
+                self.assertNotIn("dotfiles-reboot-recovery", out, cmd)
         # 置き場のファイル（cron の watch と対話のシェルが環境変数を共有しない場合の経路）。環境変数が優先
         name_file = self.tmp / "task-name"
         name_file.write_text("from-file\n")
         env = {"REBOOTCTL_TASK_NAME_FILE": str(name_file)}
         self.assertIn("from-file", seen("pause", extra_env=env))
         self.assertIn("pc-boot", seen("pause", extra_env={**env, "REBOOTCTL_TASK_NAME": "pc-boot"}))
-        # PowerShell の引用符を壊す名前は、何も呼ばずに断る
+        # 前後の空白は無視する
+        name_file.write_text("  spaced-name \r\n")
+        self.assertIn("spaced-name", seen("pause", extra_env=env))
+        # PowerShell の引用符を壊す名前は、名前を使うコマンドが何も呼ばずに断る
+        bad = {"REBOOTCTL_TASK_NAME": "x'; calc; '"}
+        for cmd in ("status", "setup", "pause", "resume", "watch"):
+            self.calls.write_text("")
+            r = self.run_ctl(cmd, extra_env=bad)
+            self.assertEqual(r.returncode, 2, cmd)
+            self.assertEqual(self.calls_text(), "", cmd)
+        # 名前を使わない boot の経路は、書き損じた名前で止まらない（再起動のあとの復帰が止まるため）。既定の名前で進む
+        write_stub(self.stubs / "runuser", 'shift 3\nexec "$@"\n')
+        boot = self.tmp / "fake-boot"
+        write_stub(boot, f'echo "boot $*" >> {self.calls}\n')
+        user = subprocess.run(["id", "-un"], capture_output=True, text=True).stdout.strip()
         self.calls.write_text("")
-        r = self.run_ctl("pause", extra_env={"REBOOTCTL_TASK_NAME": "x'; calc; '"})
-        self.assertEqual(r.returncode, 2)
-        self.assertEqual(self.calls_text(), "")
+        r = self.run_ctl("netuse-boot", "//nas/share", user, extra_env={**bad, "REBOOTCTL_BOOT_CMD": str(boot), "REBOOTCTL_NETUSE_WAIT": "1"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("boot", self.calls_text())
 
     def test_netuse_boot_hands_user_runtime_dir_to_boot(self) -> None:
         # runuser は「-u ユーザー --」を外して後ろをそのまま実行するスタブ（実機の root 切り替えはテストで再現できない）。

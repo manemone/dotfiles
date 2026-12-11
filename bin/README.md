@@ -944,14 +944,20 @@ rebootctl setup    # 表示だけ。何も実行しない
 
 出力を**管理者 PowerShell** に貼る。(1) 再起動止めのポリシー（`AUOptions=4` と `NoAutoRebootWithLoggedOnUsers=1`）と、
 (2) 起動時のタスク（既定の名前は `dotfiles-reboot-recovery`。サインイン無しで、1つの `wsl.exe -u root` の中で
-共有を張る Windows 側のスクリプトを呼び、同じ起動の中で `rebootctl netuse-boot` に進み、ユーザーに切り替えて
+共有を張る Windows 側のスクリプトを（60秒の上限つきで）呼び、同じ起動の中で `rebootctl netuse-boot` に進み、ユーザーに切り替えて
 `rebootctl boot --hold` を走らせる）が入る。共有を張る操作は、`REBOOTCTL_NAS_UNC`（`\\<ホスト>\<共有>`）と
-`REBOOTCTL_NAS_MAP_SCRIPT`（スクリプトの Windows 形式のパス。空白・引用符を含まない）が両方設定されているときだけ表示に含まれる
+`REBOOTCTL_NAS_MAP_SCRIPT`（スクリプトの Windows 形式のパス。`\` は `/` に直して埋め込む。英数字と `. _ / : + @ % , = ~ -` だけで、空白・引用符・括弧は断る。UNC も英数字と `. _ -` だけ、末尾の `$` は可）が両方設定されているときだけ表示に含まれる
 （下の NAS の節。UNC だけのときは、NAS には届かないと表示する。スクリプトと資格情報はこのリポの外で配る。ADR DOC-2611151248 §9）。
 
 タスクの名前を PC ごとに変えるには、`REBOOTCTL_TASK_NAME` か、ファイル `${XDG_CONFIG_HOME:-~/.config}/reboot-recovery/task-name`
-の1行目に書く（環境変数が優先。英数字と `.` `_` `-` だけ）。`setup`・`status`・`pause`・`resume` の全部に効く。cron から呼ぶ `watch` と
-対話のシェルの `pause` は環境変数を共有しないので、同じ名前を見せたいときはファイルに書く。
+の1行目に書く（環境変数が優先。英数字と `.` `_` `-` だけで、前後の空白は無視する）。`setup`・`status`・`pause`・`resume`・`watch` の全部に効く。
+cron から呼ぶ `watch` と対話のシェルの `pause` は環境変数を共有しないので、同じ名前を見せたいときはファイルに書く。
+使えない文字を含む名前のとき、名前を使うこれらのコマンドは終了コード 2 で断る。`boot` / `netuse-boot` は止まらず、既定の名前で進む
+（再起動のあとに Herdr が戻らなくなるのを避けるため）。
+**登録済みの PC で名前を変えるときは、先に古い名前のタスクを外す**（管理者 PowerShell で
+`Unregister-ScheduledTask -TaskName <古い名前> -Confirm:$false`）。`Register-ScheduledTask -Force` が置き換えるのは同じ名前のタスクだけなので、
+外さないと古いタスクが残り、`pause` で止まらず、再起動のときに2つが同時に走る。`setup` は、名前が既定と違うときにも同じ案内を出す。
+以下の「既定の名前」（`dotfiles-reboot-recovery`）が出てくるコマンドは、名前を変えた PC では自分の名前に読み替える。
 タスクは配布された `~/bin/rebootctl` を呼ぶので、先に `deploy-all.sh` で配っておくこと。
 
 あわせて、**管制の会話を信頼済みにする**（人間が1回）。管制の会話は専用のフォルダ

@@ -247,7 +247,8 @@ S4U の起動時タスクのまま、**タスクの操作を1つの `wsl.exe -u 
   （公開のリポなので、場所や名前を決め打ちしない）
 - **同じ `wsl.exe -u root` の起動の中で呼ぶ。** タスクの操作は `wsl.exe ... -u root -- env HOME=... sh -c "<PowerShell で
   スクリプトを呼ぶ>; exec rebootctl netuse-boot <UNC> <ユーザー> ..."` の1つ。`;` でつなぐので、スクリプトが失敗しても
-  `netuse-boot` に進み、WSL は起きて保たれる（NAS に届かないだけで、入って調べられる）。理由は §8 の実測と同じで、
+  `netuse-boot` に進み、WSL は起きて保たれる（NAS に届かないだけで、入って調べられる）。終わらない場合に備え、呼び出しには
+  `timeout 60` と `-NonInteractive` と `</dev/null` を付ける（上限が無いと、`netuse-boot` に進めず Herdr も会話も戻らず、タスクが実行中のまま繰り返しも走らない）。理由は §8 の実測と同じで、
   接続はログオンセッション（`wsl.exe` の起動）ごとなので、別の操作に分けると、後ろで呼ぶ Windows のプログラムから届かない
 - `rebootctl netuse <UNC>` は、Windows から UNC に届くかを `Test-Path` で確かめ、`boot.log` に `netuse:` の行を書くだけにした
   （届く・届かない・確かめられなかった、の3通り）。どれでも 0 で終わり、確かめの待ちには上限がある
@@ -258,7 +259,9 @@ S4U の起動時タスクのまま、**タスクの操作を1つの `wsl.exe -u 
 - 起動時タスクの名前の決め打ち（`dotfiles-reboot-recovery`）をやめ、PC ごとに変えられるようにした。優先順位は
   環境変数 `REBOOTCTL_TASK_NAME` > 置き場のファイル（`${XDG_CONFIG_HOME:-~/.config}/reboot-recovery/task-name` の1行目）> 既定。
   cron から呼ぶ `watch` と対話のシェルから呼ぶ `pause` は環境変数を共有しないので、同じ値を見せるにはファイルを使う。
-  名前は PowerShell の単引用符の中へ入れるので、英数字と `.` `_` `-` だけを受ける
+  名前は PowerShell の単引用符の中へ入れるので、英数字と `.` `_` `-` だけを受ける（前後の空白は無視）。使えない名前で断るのは、
+  名前を使うコマンド（`status`・`setup`・`pause`・`resume`・`watch`）だけで、`boot` / `netuse-boot` は既定の名前で進む（書き損じで再起動後の復帰が止まらないように）。
+  名前を変えるときは古い名前のタスクを先に外す（README §3.7）
 
 ### 入れる順番
 

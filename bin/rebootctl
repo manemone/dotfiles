@@ -24,14 +24,20 @@ TASK_NAME_FILE="${REBOOTCTL_TASK_NAME_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/re
 TASK_NAME="${REBOOTCTL_TASK_NAME:-}"
 if [ -z "$TASK_NAME" ] && [ -r "$TASK_NAME_FILE" ]; then
   IFS= read -r TASK_NAME <"$TASK_NAME_FILE" || true
-  TASK_NAME=${TASK_NAME%$'\r'}
 fi
+# 前後の空白（行末の \r を含む）は落とす
+TASK_NAME=${TASK_NAME#"${TASK_NAME%%[![:space:]]*}"}
+TASK_NAME=${TASK_NAME%"${TASK_NAME##*[![:space:]]}"}
 TASK_NAME="${TASK_NAME:-dotfiles-reboot-recovery}"
-# 名前は PowerShell の単引用符の中へそのまま入れるので、引用符や空白を含む名前は受けない
+# 名前は PowerShell の単引用符の中へそのまま入れるので、英数字と . _ - 以外は受けない。
+# 断るのは、名前を使うコマンド（main の require_task_name）だけ。名前を使わない boot / netuse-boot が、
+# 手で書き損じた名前で止まると、再起動のあとに Herdr も会話も戻らない（理由が見える場所も無い）ので、
+# そちらは既定の名前に置き換えて進む
+TASK_NAME_INVALID=""
 case "$TASK_NAME" in
   *[!A-Za-z0-9._-]*)
-    printf 'rebootctl: 起動タスクの名前 (%s) に使えない文字があります（英数字と . _ - だけ）\n' "$TASK_NAME" >&2
-    exit 2
+    TASK_NAME_INVALID=$TASK_NAME
+    TASK_NAME="dotfiles-reboot-recovery"
     ;;
 esac
 # WSL の cron は PATH に Windows 側を足さないので、powershell.exe の置き場所を自分で足す
@@ -397,16 +403,29 @@ cmd_setup() {
   # 同じ wsl.exe の起動の中で走らせる必要がある（操作を分けると接続が届かない。ADR DOC-2611151248 §8）。
   # UNC は wsl.exe の引数でバックスラッシュが壊れないよう / 区切りで渡す（cmd_netuse が \ に戻す）
   local netuse_note boot_arg plain_arg="-d $distro -- bash -lc \"\$HOME/bin/rebootctl boot --hold --once-per-boot\""
-  case "$NAS_MAP_SCRIPT" in
-    *[[:space:]\"\'\;\&\|\$\`]*)
-      printf 'rebootctl: REBOOTCTL_NAS_MAP_SCRIPT (%s) に空白か引用符・シェルの記号があるので、タスクの引数に入れられません\n' "$NAS_MAP_SCRIPT" >&2
-      return 2
-      ;;
-  esac
+  # 操作は sh -c "..." の中に入るので、シェルと PowerShell の両方で意味を持つ文字を含むパスは断る。
+  # スクリプトのパスは \ を / に直してから検査する（sh が \ を消すため）。許す文字を決めて、それ以外を断る
+  if [ -n "$NAS_UNC" ] && [ -n "$NAS_MAP_SCRIPT" ]; then
+    NAS_MAP_SCRIPT=${NAS_MAP_SCRIPT//\\//}
+    local unc_chk=${NAS_UNC//\\//}
+    case "$NAS_MAP_SCRIPT" in
+      *[!A-Za-z0-9._/:+@%,=~-]*)
+        printf 'rebootctl: REBOOTCTL_NAS_MAP_SCRIPT (%s) に使えない文字があります（英数字と . _ / : + @ %% , = ~ - だけ。空白・引用符・括弧は不可）\n' "$NAS_MAP_SCRIPT" >&2
+        return 2
+        ;;
+    esac
+    # UNC の \$ は、管理共有の末尾の $ だけを許す（sh -c の中で変数に読まれないため）
+    case "${unc_chk%\$}" in
+      *[!A-Za-z0-9._/-]*)
+        printf 'rebootctl: REBOOTCTL_NAS_UNC (%s) に使えない文字があります（英数字と . _ - だけ。末尾の $ は可。空白・& などは不可）\n' "$NAS_UNC" >&2
+        return 2
+        ;;
+    esac
+  fi
   if [ -n "$NAS_UNC" ] && [ -n "$NAS_MAP_SCRIPT" ]; then
     local unc_fwd=${NAS_UNC//\\//}
     netuse_note="# 共有を張るスクリプト ($NAS_MAP_SCRIPT) を先に呼び、同じ wsl.exe の中で \`rebootctl netuse-boot\`（UNC に届くかを記録し、ユーザーに切り替えて boot を続ける）"
-    boot_arg="-d $distro -u root -- env HOME=$HOME sh -c \"$WIN_PS_DIR/powershell.exe -NoProfile -ExecutionPolicy Bypass -File $NAS_MAP_SCRIPT; exec $HOME/bin/rebootctl netuse-boot $unc_fwd $(id -un) --hold --once-per-boot\""
+    boot_arg="-d $distro -u root -- env HOME=$HOME sh -c \"timeout 60 $WIN_PS_DIR/powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $NAS_MAP_SCRIPT </dev/null; exec $HOME/bin/rebootctl netuse-boot $unc_fwd $(id -un) --hold --once-per-boot\""
   elif [ -n "$NAS_UNC" ]; then
     netuse_note="# 注意: REBOOTCTL_NAS_MAP_SCRIPT が未設定なので、共有を張る操作を含めていない。このタスクの WSL からは NAS には届かない（起動時のログオンに NAS の資格情報が無いため）。共有を張るスクリプトのパスを \`REBOOTCTL_NAS_MAP_SCRIPT=C:/<場所>/<名前>.ps1\` で渡して表示し直すこと"
     boot_arg=$plain_arg
@@ -416,6 +435,13 @@ cmd_setup() {
   else
     netuse_note="# NAS は使わない設定（REBOOTCTL_NAS_UNC と REBOOTCTL_NAS_MAP_SCRIPT が未設定）なので、共有を張る操作は含めていない"
     boot_arg=$plain_arg
+  fi
+  local rename_note=""
+  if [ "$TASK_NAME" != dotfiles-reboot-recovery ]; then
+    rename_note="
+# 名前を既定 (dotfiles-reboot-recovery) から変えたとき: 既定の名前で登録済みなら、先に外すこと（残ると pause で止まらず、再起動で2つが走る）
+#   Unregister-ScheduledTask -TaskName 'dotfiles-reboot-recovery' -Confirm:\$false
+"
   fi
   cat <<EOF
 # ============================================================
@@ -458,7 +484,7 @@ Register-ScheduledTask -TaskName '$TASK_NAME' -Action \$action -Trigger \$trigge
 
 # 確かめ
 Get-ScheduledTask -TaskName '$TASK_NAME' | Select-Object TaskName, State
-
+$rename_note
 # 手で走らせて試す（WSL は落ちません。boot は冪等）
 #   Start-ScheduledTask -TaskName '$TASK_NAME'
 # 外すとき
@@ -877,9 +903,19 @@ cmd_boot() {
   fi
 }
 
+require_task_name() {
+  [ -z "$TASK_NAME_INVALID" ] || {
+    printf 'rebootctl: 起動タスクの名前 (%s) に使えない文字があります（英数字と . _ - だけ。前後の空白は無視する）\n' "$TASK_NAME_INVALID" >&2
+    exit 2
+  }
+}
+
 main() {
   local cmd="${1:-}"
   [ "$#" -gt 0 ] && shift
+  case "$cmd" in
+    status | setup | pause | resume | watch) require_task_name ;;
+  esac
   case "$cmd" in
     status) cmd_status "$@" ;;
     setup) cmd_setup ;;
