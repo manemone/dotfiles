@@ -12,9 +12,12 @@ powershell.exe / herdr / herdr-resume はスタブへ差し替え、実 Windows 
 - `boot` は boot_id が変わり Windows の最終起動時刻が同じなら WSL だけの起き直しと判定し、起動時の差し込み口を
   名前順に呼ぶ（1本の失敗・時間切れで残りを止めない）。`--once-per-boot` は同じ起動で2回目以降、差し込み口も
   管制への送信も繰り返さない
-- 起動時の `netuse` / `netuse-boot`（root で NAS の資格情報から net use を張り、ユーザーへ切り替えて boot）は、パスワードを標準出力・標準エラー・
-  boot.log のどこにも出さず、失敗しても資格情報が無くても 0 で終わる（後ろの boot を止めない）。
-  `setup` は NAS の UNC が分かるときだけ net use の操作を足す
+- 起動時の `netuse` / `netuse-boot`（UNC に届くかを確かめて記録し、ユーザーへ切り替えて boot）は、
+  届かない・確かめがタイムアウトする・Windows のコマンドが無い、のどれでも 0 で終わり、boot まで進む。
+  資格情報のファイルを読まず、net.exe も呼ばない。
+  `setup` は共有を張るスクリプトと UNC の両方が分かるときだけ、スクリプトを先に呼ぶ操作を足す
+- 起動時タスクの名前は環境変数かファイルで差し替えられ、pause / resume / status / setup の全部に効く。
+  未指定なら既定の名前のまま
 - 管制の会話は `$HOME` でなく専用のフォルダで起こす（信頼を保存できないと毎回確認で止まる）
 - `status` は powershell.exe が無くても落ちず、「読めなかった」ことを出す
 - `status` の NAS の確認は、確認先が未設定なら飛ばし、Windows 側が読めないときは「確認できなかった」を
@@ -82,11 +85,13 @@ exit 0
         env = dict(os.environ)
         env.pop("REBOOTCTL_NAS_MOUNT", None)
         env.pop("REBOOTCTL_NAS_UNC", None)
+        env.pop("REBOOTCTL_NAS_MAP_SCRIPT", None)
+        env.pop("REBOOTCTL_TASK_NAME", None)
+        env["REBOOTCTL_TASK_NAME_FILE"] = str(self.tmp / "no-task-name-file")  # 実機の設定を読まない
         env["REBOOTCTL_WIN_PS_DIR"] = str(self.tmp / "no-win-ps")  # 実機の Windows を読まない
         env.update(extra_env or {})
         env["XDG_STATE_HOME"] = str(self.state)
         env["REBOOTCTL_RESTORE_WAIT"] = "6"
-        env["REBOOTCTL_NET_EXE"] = str(self.tmp / "no-net.exe")  # 実機の net.exe を呼ばない
         env["HOME"] = str(self.tmp / "home")
         (self.tmp / "home").mkdir(exist_ok=True)
         base = "/usr/bin:/bin"
@@ -108,58 +113,99 @@ exit 0
         self.assertIn("NoAutoRebootWithLoggedOnUsers", r.stdout)
         self.assertNotIn("powershell", self.calls_text())
 
-    def test_setup_adds_netuse_action_only_when_unc_is_known(self) -> None:
-        r = self.run_ctl("setup", extra_env={"REBOOTCTL_NAS_UNC": "\\\\nas\\share"})
-        # 操作は1つで、root の netuse-boot（net use と boot を同じ wsl.exe の起動の中で走らせる）
-        self.assertIn("-u root -- env HOME=", r.stdout)
-        self.assertIn("rebootctl netuse-boot //nas/share ", r.stdout)
-        self.assertIn("-Action $action ", r.stdout)
-        self.assertNotIn("password", r.stdout.lower())
+    def test_setup_calls_map_script_before_netuse_boot_only_when_both_are_known(self) -> None:
+        both = {"REBOOTCTL_NAS_UNC": "\\\\nas\\share", "REBOOTCTL_NAS_MAP_SCRIPT": "C:/dir/map.ps1"}
+        r = self.run_ctl("setup", extra_env=both)
+        # 操作は1つで、スクリプトを呼んでから同じ wsl.exe の起動の中で netuse-boot へ進む
+        self.assertRegex(
+            r.stdout,
+            r"-u root -- env HOME=\S+ sh -c \"\S*powershell\.exe -NoProfile -ExecutionPolicy Bypass -File C:/dir/map\.ps1; "
+            r"exec \S+/rebootctl netuse-boot //nas/share ",
+        )
+        self.assertEqual(r.stdout.count("-Action $action"), 1)
+        self.assertNotIn("nas-credentials", r.stdout)
+        # UNC だけ: スクリプトを呼ばず、NAS には届かないと表示する
+        r = self.run_ctl("setup", extra_env={"REBOOTCTL_NAS_UNC": both["REBOOTCTL_NAS_UNC"]})
+        self.assertNotIn("netuse-boot //", r.stdout)
+        self.assertIn("NAS には届かない", r.stdout)
+        self.assertIn("bash -lc", r.stdout)
+        # どちらも無い: NAS の話を出さない
         r = self.run_ctl("setup")
         self.assertNotIn("netuse-boot //", r.stdout)
-        self.assertIn("bash -lc", r.stdout)
+        self.assertNotIn("NAS には届かない", r.stdout)
+        # タスクの引数へ入れられないパスは断る
+        r = self.run_ctl("setup", extra_env={**both, "REBOOTCTL_NAS_MAP_SCRIPT": "C:/a b/map.ps1"})
+        self.assertEqual(r.returncode, 2)
         self.assertNotIn("powershell", self.calls_text())
 
-    def test_netuse_never_leaks_password_and_never_fails_boot(self) -> None:
-        secret = "S3cr3t-pw"
+    def test_netuse_only_checks_reach_and_never_fails_boot(self) -> None:
+        log_path = self.state / "reboot-recovery" / "boot.log"
+        # 資格情報のファイルがあっても読まず、net.exe は呼ばない（呼んだら calls に残る）
         cred = self.tmp / "nas-credentials"
-        cred.write_text(f"username=alice\npassword={secret}\n")
-        env = {"REBOOTCTL_NAS_CREDENTIALS": str(cred)}
-        # net.exe のスタブ。受けた引数は calls に残すが、パスワードの引数だけ伏せる（スタブ自身が漏らさない）。
-        # 失敗するときは、出力にパスワードを混ぜる
-        write_stub(
-            self.stubs / "net.exe",
-            f"""printf '%s\\n' "net.exe $1 $2 <pw> $4" >> {self.calls}
-[ -e {self.tmp}/net-fails ] && {{ echo "error for $3"; exit 2; }}
-[ "$3" = '{secret}' ] && exit 0
-exit 3
-""",
-        )
-        r = self.run_ctl("netuse", "//nas/share", extra_env=env)
+        cred.write_text("username=alice\npassword=S3cr3t-pw\n")
+        os.chmod(cred, 0)
+        write_stub(self.stubs / "net.exe", f'echo "net.exe $*" >> {self.calls}\n')
+        env = {"REBOOTCTL_NAS_CREDENTIALS": str(cred), "REBOOTCTL_NETUSE_WAIT": "1"}
+        for answer, word in (("True", "に届く"), ("False", "に届かない")):
+            write_stub(self.stubs / "powershell.exe", f'echo "powershell $*" >> {self.calls}\necho {answer}\n')
+            r = self.run_ctl("netuse", "//nas/share", extra_env=env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn(word, log_path.read_text().splitlines()[-1])
+        self.assertIn("Test-Path -LiteralPath", self.calls_text())
+        self.assertNotIn("net.exe", self.calls_text())
+        # 確かめが時間切れ・Windows のコマンドが無い・UNC が渡されない: どれも 0 で、記録だけ残す
+        write_stub(self.stubs / "powershell.exe", "exec sleep 20\n")
+        for args, kw in ((("//nas/share",), {}), (("//nas/share",), {"path_only_stubs": True}), ((), {})):
+            r = self.run_ctl("netuse", *args, extra_env=env, **kw)
+            self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("確かめられなかった", log_path.read_text())
+
+    def test_netuse_boot_reaches_boot_even_when_unc_is_unreachable(self) -> None:
+        # runuser は「-u ユーザー --」を外して後ろをそのまま実行するスタブ。boot の代わりに印を残す
+        write_stub(self.stubs / "runuser", 'shift 3\nexec "$@"\n')
+        write_stub(self.stubs / "powershell.exe", "echo False\n")
+        boot = self.tmp / "fake-boot"
+        write_stub(boot, f'echo "boot $*" >> {self.calls}\n')
+        user = subprocess.run(["id", "-un"], capture_output=True, text=True).stdout.strip()
+        env = {"REBOOTCTL_BOOT_CMD": str(boot), "REBOOTCTL_NETUSE_WAIT": "1"}
+        r = self.run_ctl("netuse-boot", "//nas/share", user, "--hold", extra_env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("net.exe use \\\\nas\\share <pw> /user:alice", self.calls_text())
-        self.assertIn("を張った", (self.state / "reboot-recovery" / "boot.log").read_text())
-        # 失敗しても 0。出力のパスワードは伏せる
-        (self.tmp / "net-fails").touch()
-        r = self.run_ctl("netuse", "//nas/share", extra_env=env)
+        self.assertIn("boot --hold", self.calls_text())
+        # Windows のコマンドが無くても boot まで進む
+        self.calls.write_text("")
+        r = self.run_ctl("netuse-boot", "//nas/share", user, "--hold", path_only_stubs=True, extra_env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("張れなかった", (self.state / "reboot-recovery" / "boot.log").read_text())
-        # 資格情報が無い・UNC が無い・net.exe が無いときも 0
-        for args, e in (
-            (("//nas/share",), {"REBOOTCTL_NAS_CREDENTIALS": str(self.tmp / "none")}),
-            ((), env),
-        ):
-            self.assertEqual(self.run_ctl("netuse", *args, extra_env=e).returncode, 0)
-        # 切り替え先のユーザーが引けなくても 0 で終わり、boot を呼べなかったことを残す
+        # 切り替え先のユーザーが引けなければ boot は呼べないが、0 で終わり理由を残す
         r = self.run_ctl("netuse-boot", "//nas/share", "no-such-user-xyz", "--hold", extra_env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("切り替えられない", (self.state / "reboot-recovery" / "boot.log").read_text())
-        r = self.run_ctl("netuse", "//nas/share", path_only_stubs=True, extra_env=env)
-        self.assertEqual(r.returncode, 0)
-        log = (self.state / "reboot-recovery" / "boot.log").read_text()
-        self.assertIn("netuse:", log)
-        for text in (log, r.stdout, r.stderr):
-            self.assertNotIn(secret, text)
+
+    def test_task_name_override_reaches_pause_resume_status_and_setup(self) -> None:
+        def seen(*args: str, **kw) -> str:
+            self.calls.write_text("")
+            r = self.run_ctl(*args, **kw)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return self.calls_text() + r.stdout
+
+        # 未指定は今の名前のまま
+        for cmd in ("pause", "resume", "setup"):
+            self.assertIn("dotfiles-reboot-recovery", seen(cmd))
+        # 環境変数 → 全部に効く
+        for cmd in ("pause", "resume", "status", "setup"):
+            out = seen(cmd, extra_env={"REBOOTCTL_TASK_NAME": "pc-boot"})
+            self.assertIn("pc-boot", out, cmd)
+            self.assertNotIn("dotfiles-reboot-recovery", out, cmd)
+        # 置き場のファイル（cron の watch と対話のシェルが環境変数を共有しない場合の経路）。環境変数が優先
+        name_file = self.tmp / "task-name"
+        name_file.write_text("from-file\n")
+        env = {"REBOOTCTL_TASK_NAME_FILE": str(name_file)}
+        self.assertIn("from-file", seen("pause", extra_env=env))
+        self.assertIn("pc-boot", seen("pause", extra_env={**env, "REBOOTCTL_TASK_NAME": "pc-boot"}))
+        # PowerShell の引用符を壊す名前は、何も呼ばずに断る
+        self.calls.write_text("")
+        r = self.run_ctl("pause", extra_env={"REBOOTCTL_TASK_NAME": "x'; calc; '"})
+        self.assertEqual(r.returncode, 2)
+        self.assertEqual(self.calls_text(), "")
 
     def test_netuse_boot_hands_user_runtime_dir_to_boot(self) -> None:
         # runuser は「-u ユーザー --」を外して後ろをそのまま実行するスタブ（実機の root 切り替えはテストで再現できない）。
@@ -178,7 +224,6 @@ exit 3
         env = {
             "REBOOTCTL_RUN_USER_DIR": str(run_dir),
             "REBOOTCTL_BOOT_CMD": str(boot),
-            "REBOOTCTL_NAS_CREDENTIALS": str(self.tmp / "none"),
             # root のログオンの値が残っていても、そのままは渡らない
             "SHELL": "/root-shell-should-not-leak",
             "XDG_RUNTIME_DIR": "/run/user/0",
