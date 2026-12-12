@@ -21,7 +21,7 @@ Grok CLI（`grok`）と Muse Code（`muse`）を Claude Code / Codex と並べ�
 |---|---|---|---|
 | 1 | `gm-01-ingest` | Grok と Muse の会話の使用量を `ingest` で `usage.message` に取り込み、利用枠を裏で取得して `quota.sample` に書く。Claude・Codex の枠の集計には混ぜない | 🔄 実装中 |
 | 2 | `gm-02-display` | `report --quota-progress --provider` と `dash` に Grok と Muse の利用枠を出す（記録が無いマシンでは今と同じ見た目） | ⬜ 待機中 |
-| 3 | `gm-03-settings` | Grok と Muse の既定の設定とマシン固有の設定を配る仕組み（`grok/` の拡張と `muse/` の新設）と ADR | 🔄 実装中 |
+| 3 | `gm-03-settings` | Grok と Muse の既定の設定とマシン固有の設定を配る仕組み（`grok/` の拡張と `muse/` の新設）と ADR | ✅ PR #270 マージ済 |
 
 依存:
 
@@ -321,6 +321,9 @@ Grok と Muse の設定は各マシンで手で作っていて、dotfiles から
 - 2026-12-13: 孫3 の調査で、Grok の `managed_config.toml` は Grok 自身の同期先でもあり、同期で書き込み・削除されうると分かった。
   孫3 の提案を採り、司令官の判断で symlink から印つきの実ファイルへ変えた（設計3）
 - 2026-12-13: 既定に入れる項目を人間が決めた（背景2・設計3 の表）。Grok の Auto の ID が `default` であることを司令官が確かめた
+- 2026-12-13: 孫3（PR #270）をマージし、`tests/deploy_smoke.sh`・`./deploy-all.sh --dry-run` を傘ブランチで確認。
+  4.7 の未確認のうち1つが分かった: Muse は `~/.claude/CLAUDE.md` を読むが `@` の行を展開しないので、`CLAUDE.machine.md` は届かない。
+  symlink 1本で足せる置き場も無いので作っていない
 
 ## 最終 PR で人間に確認すること
 
