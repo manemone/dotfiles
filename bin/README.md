@@ -254,6 +254,13 @@ ocw-meter bind-pr --run <run_id> --pr <n> [--url <url>]
 # 利用枠（5時間・週）の変化ごとの quota.sample（provider=openai）を書く。無ければ何もしない。
 # Claude の利用枠の集計・表示（report --quota-progress / --window / --month / --pr / dash）は Codex の quota.sample を見ない。
 # 設計の理由は ADR DOC-2611160723（codex-rollout-ingest）
+# Grok（~/.grok/agent-host/sessions の usage.json）と Muse（~/.local/share/muse/sessions の session.jsonl）も同じ実行で
+# 走査し、usage.message（provider=xai / meta・source=grok-cli / muse-cli・cost_basis=subscription）を書く。
+# 置き場は OCW_METER_GROK_SESSIONS_DIR / OCW_METER_MUSE_SESSIONS_DIR で上書き。無ければ何もしない。
+# 利用枠は `grok usage` / `muse usage` を切り離した子プロセス（refresh-cli-quota）が取り、quota.sample に書く。
+# 起動するのは snapshot-quota と report / dash（--no-ingest を除く）で、間隔は OCW_METER_CLI_QUOTA_INTERVAL（既定 1800 秒）、
+# 止めるのは OCW_METER_CLI_QUOTA=0、呼ぶコマンドは OCW_METER_GROK_BIN / OCW_METER_MUSE_BIN で変えられる。
+# Claude と Codex の利用枠の集計・表示は Grok / Muse の quota.sample を見ない。ADR DOC-2612130314（grok-muse-ingest）
 ocw-meter ingest [--since <rfc3339-ts>]
 
 # 保存済みイベントのschema検証。壊れた行はquarantineへ隔離
