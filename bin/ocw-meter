@@ -33,7 +33,7 @@ usage:
   ocw-meter report --window [--pr <n>] [--repo <owner>/<name>] [--no-ingest] [--json|--plain]
   ocw-meter report --since <rfc3339-ts> [--until <rfc3339-ts>] [--model|--role] [--pr <n>] [--periods <n>] [--no-ingest] [--json|--plain]
   ocw-meter report --quota-per-pct [--periods <n>] [--no-ingest] [--json|--plain]
-  ocw-meter report --quota-progress [--provider <anthropic|openai>] [--periods <n>] [--compare-weeks <n>] [--no-ingest] [--json|--plain]
+  ocw-meter report --quota-progress [--provider <anthropic|openai|xai|meta>] [--periods <n>] [--compare-weeks <n>] [--no-ingest] [--json|--plain]
   ocw-meter report --daily [--days <n>] [--rows] [--no-ingest] [--json|--plain]
   ocw-meter report --heatmap [--weeks <n>] [--no-ingest] [--json|--plain]
   ocw-meter report --month [YYYY-MM] [--repo <owner>/<name>] [--no-ingest] [--json|--plain]
@@ -183,12 +183,13 @@ subcommands:
     combined with --pr/--phase/--model/--role/--window/--month/
     --reconcile/--since/--until. See the ADR on quota-per-pct.
 
-  report --quota-progress [--provider <anthropic|openai>] [--periods <n>] [--compare-weeks <n>]
+  report --quota-progress [--provider <anthropic|openai|xai|meta>] [--periods <n>] [--compare-weeks <n>]
     --provider picks whose weekly limit is drawn: anthropic (default, the
-    statusLine samples, as before) or openai (Codex: the rate_limits read
-    from ~/.codex/sessions by ingest). The two never mix. For openai the
+    statusLine samples, as before), openai (Codex: the rate_limits read
+    from ~/.codex/sessions by ingest), xai (Grok: `grok usage`) or meta
+    (Muse: `muse usage`). They never mix. Other than for anthropic the
     remaining % is not converted into tokens (there is no tokens-per-1%
-    estimate for Codex) and --periods has no effect; --json / --plain
+    estimate for them) and --periods has no effect; --json / --plain
     carry "provider".
     This week's weekly-limit % over time: seven_day_used_pct of the
     latest seven_day_resets_at period (reset-7d .. reset) as a
@@ -264,11 +265,15 @@ subcommands:
     `report --quota-progress` / `--daily` / `--heatmap`. Like `report`, it
     ingests first (--no-ingest skips; an ingest failure never stops it and
     shows in the notes). The heights follow the terminal: the charts are
-    squeezed first, and if that is not enough the heatmap, then the daily
-    columns, then the Codex chart, are left out (a warning line says so).
-    Only when at least one Codex quota.sample exists, the header gains a
-    row of Codex tiles (5-hour %, weekly %, time to the weekly reset) and a
-    "Codex の週の上限の推移" chart appears under the Claude one; with none,
+    squeezed first, and if that is not enough the Muse chart, the Grok
+    chart, the heatmap, the daily columns, then the Codex chart, are left
+    out (a warning line says so).
+    Only for a provider with at least one quota.sample, the header gains a
+    row of its tiles and its weekly-limit chart appears under the Claude
+    one (Codex: 5-hour %, weekly %, time to the weekly reset / Grok: weekly
+    %, time to the reset, pay-as-you-go spend when above 0 / Muse: weekly %,
+    time to the reset, "window" %, whose length its CLI does not report).
+    A value whose reset time has passed shows as —. With no such sample,
     the screen is unchanged. --watch redraws every
     <seconds> (default 300; ingest again each time, counted from the end of
     the previous draw so runs never overlap; on a failed ingest the stored
@@ -2964,7 +2969,7 @@ def report_by_model(usage_events):
 QUOTA_FAMILIES = ("opus", "sonnet", "haiku", "fable")
 QUOTA_BUCKET_HOURS = (3, 6, 12)
 QUOTA_DEFAULT_PERIODS = 2
-QUOTA_PROVIDER_DEFAULT = "anthropic"   # report --quota-progress --provider の既定 (もう一方は "openai" = Codex)
+QUOTA_PROVIDER_DEFAULT = "anthropic"   # report --quota-progress --provider の既定 (他は QUOTA_PROVIDER_LABELS)
 # A family is "unmeasurable" (not given a number) unless all hold:
 QUOTA_MIN_ACTIVE_BUCKETS = 6    # buckets with the family's usage, at the coarsest size
 QUOTA_MIN_ATTRIBUTED_PCT = 3.0  # weekly-% the fit attributes to the family, smallest size
@@ -3046,7 +3051,8 @@ def quota_periods(valid_events, n_periods, provider=QUOTA_PROVIDER_DEFAULT):
     their quota.sample time series [(epoch, seven_day_used_pct), ...].
     The percentage is account-wide, so samples of every session merge.
     `provider` picks whose samples are read: "anthropic" (statusLine,
-    the default) or "openai" (Codex rollout); the two never mix."""
+    the default), "openai" (Codex rollout), "xai" (Grok) or "meta" (Muse);
+    they never mix."""
     series = {}
     for e in valid_events:
         if not is_quota_sample_of(e, provider):
@@ -3561,10 +3567,12 @@ def quota_weekly_average(valid_events, current_resets, now, n_weeks, provider=QU
             "at_reset": {"avg_pct": at_reset, "weeks": count_reset}}
 
 
-QUOTA_PROVIDER_LABELS = {"anthropic": "Claude", "openai": "Codex"}
+QUOTA_PROVIDER_LABELS = {"anthropic": "Claude", "openai": "Codex", "xai": "Grok", "meta": "Muse"}
 QUOTA_NO_SAMPLE_MESSAGES = {
     "anthropic": "quota.sample が無い（statusLine の記録がまだ無い）",
     "openai": "Codex の quota.sample が無い（~/.codex/sessions の rollout からの取り込みがまだ無い）",
+    "xai": "Grok の quota.sample が無い（`grok usage` からの取得がまだ無い）",
+    "meta": "Muse の quota.sample が無い（`muse usage` からの取得がまだ無い）",
 }
 
 
@@ -3573,8 +3581,9 @@ def quota_progress(valid_events, now, estimate, compare_weeks=0, provider=QUOTA_
     and the remaining % in weighted tokens per family. `rows` (every sample,
     running max) is for the chart only; `result` is what --json prints.
     `compare_weeks` > 0 adds "weekly_average" (see quota_weekly_average).
-    `provider` picks the samples ("anthropic" / "openai"); for "openai" there
-    is no tokens-per-1% estimate, so "remaining_tokens" is empty."""
+    `provider` picks the samples (a QUOTA_PROVIDER_LABELS key); only
+    "anthropic" has a tokens-per-1% estimate, so "remaining_tokens" is empty
+    for the others."""
     periods = quota_periods(valid_events, 1, provider)
     if not periods:
         return {"status": "no_week", "provider": provider, "message": QUOTA_NO_SAMPLE_MESSAGES[provider]}, []
@@ -3765,8 +3774,9 @@ def _pretty_remaining_tokens(result):
 
 def _pretty_quota_progress(result, rows, footer_freshness):
     provider = result.get("provider", QUOTA_PROVIDER_DEFAULT)
-    codex = provider == CODEX_PROVIDER_DEFAULT
-    print(section("Codex の週の上限が 100% に届くまでの推移 (見積もり)" if codex else "週の上限が 100% に届くまでの推移 (見積もり)"))
+    claude = provider == QUOTA_PROVIDER_DEFAULT
+    label = QUOTA_PROVIDER_LABELS[provider]
+    print(section(("" if claude else f"{label} の") + "週の上限が 100% に届くまでの推移 (見積もり)"))
     if result["status"] != "ok":
         print("  " + paint(result["message"], "yellow"))
     else:
@@ -3791,11 +3801,11 @@ def _pretty_quota_progress(result, rows, footer_freshness):
         elif avg and avg["weeks_used"] < avg["weeks_requested"]:
             print("  " + paint(f"区切りの終わった週が {avg['weeks_used']} 週しか無く、その分での平均"
                               f"（{avg['weeks_requested']} 週を指定）", "dim"))
-        if codex:
-            print("  " + paint(f"残り {fmt_pct(result['remaining_pct'])}。トークンへの換算は Claude のモデル系列だけ"
-                              "（Codex の 1% が何トークンかは見積もらない）", "dim"))
-        else:
+        if claude:
             _pretty_remaining_tokens(result)
+        else:
+            print("  " + paint(f"残り {fmt_pct(result['remaining_pct'])}。トークンへの換算は Claude のモデル系列だけ"
+                              f"（{label} の 1% が何トークンかは見積もらない）", "dim"))
     print("  " + paint(f"見積もりであり、止める・替える制御には使わない。weighted = {WEIGHTED_FORMULA}", "dim"))
     _pretty_notes(None, footer_freshness)
     print("  " + paint("点列などの数値は --plain / --json で見られます。", "dim"))
@@ -3845,7 +3855,8 @@ def print_quota_progress(result, rows, as_json, footer_freshness):
         print(f"  remaining_pct: {result['remaining_pct']}")
         print("  remaining_tokens:")
         if not result["remaining_tokens"]:
-            print("    Codex の 1% が何トークンかは見積もらない（Claude のモデル系列だけ）")
+            label = QUOTA_PROVIDER_LABELS[result["provider"]]
+            print(f"    {label} の 1% が何トークンかは見積もらない（Claude のモデル系列だけ）")
         for family, row in result["remaining_tokens"].items():
             if row["status"] == "estimated":
                 print(f"    {family}: weighted={row['weighted_tokens']} raw={row['raw_tokens']}")
@@ -4172,63 +4183,113 @@ def _dash_header_tiles(result, now):
     return tiles
 
 
-def _codex_five_hour_pct(valid_events, now):
-    """Codex の 5 時間の枠の今の使用率。リセット時刻を過ぎた記録は今の値ではないので None (タイルは — )。"""
+def _latest_live_sample(valid_events, provider, now, pct_key, resets_key):
+    """`provider` の quota.sample のうち、pct_key の枠がまだリセット時刻を過ぎていない最新の1件。
+    過ぎた記録は今の値ではないので返さない (タイルは — )。"""
     best = None
     for e in valid_events:
-        if not is_quota_sample_of(e, CODEX_PROVIDER_DEFAULT):
+        if not is_quota_sample_of(e, provider):
             continue
-        pct, resets, ts = e.get("five_hour_used_pct"), e.get("five_hour_resets_at"), parse_ts(e.get("ts"))
+        pct, resets, ts = e.get(pct_key), e.get(resets_key), parse_ts(e.get("ts"))
         if (isinstance(pct, (int, float)) and isinstance(resets, int) and ts is not None and resets > now
                 and (best is None or ts.timestamp() >= best[0])):
-            best = (ts.timestamp(), pct)
+            best = (ts.timestamp(), e)
     return None if best is None else best[1]
 
 
-def _dash_codex_tiles(valid_events, codex_result, now):
-    """Codex のタイル (5 時間・週の使用率とリセットまで)。値が無いものは —。"""
-    five = _codex_five_hour_pct(valid_events, now)
-    ok = codex_result["status"] == "ok"
-    week = codex_result["current_pct"] if ok else None
+def _dash_provider_tiles(valid_events, provider, result, now):
+    """Claude 以外の provider のタイル。値が無いものは —。
+    Codex: 5 時間・週の使用率と週のリセットまで / Grok: 週の使用率・リセットまで・従量課金の使用額 (0 より大きいとき) /
+    Muse: 週の使用率・リセットまで・window の使用率 (長さが分からないので時間の名前は付けない)。"""
+    label = QUOTA_PROVIDER_LABELS[provider]
+    ok = result["status"] == "ok"
 
     def pct_text(v):
         return paint("—", "dim") if v is None else paint(fmt_pct(v), "bold", _pct_color(v))
-    tiles = [("pct", "Codex 5時間の使用率", pct_text(five)), ("reset", "Codex 今週の使用率", pct_text(week))]
-    if ok:
-        tiles.append(("diff", "Codex 週のリセットまで", paint(fmt_duration(codex_result["seven_day_resets_at"] - now), "bold")))
+
+    def live(pct_key, resets_key):
+        return _latest_live_sample(valid_events, provider, now, pct_key, resets_key) or {}
+
+    week = result["current_pct"] if ok else None
+    resets = result["seven_day_resets_at"] if ok else None
+    if provider == CODEX_PROVIDER_DEFAULT:
+        tiles = [("pct", f"{label} 5時間の使用率", pct_text(live("five_hour_used_pct", "five_hour_resets_at").get("five_hour_used_pct"))),
+                 ("reset", f"{label} 今週の使用率", pct_text(week))]
+        reset_key = "diff"
+    else:
+        # 枠の取得は間隔が空くので、週の記録が1件だけで推移を描けないときも、その値はタイルに出す
+        sample = live("seven_day_used_pct", "seven_day_resets_at")
+        if not ok:
+            week, resets = sample.get("seven_day_used_pct"), sample.get("seven_day_resets_at")
+        tiles = [("pct", f"{label} 今週の使用率", pct_text(week))]
+        reset_key = "reset"
+    if resets is not None:
+        tiles.append((reset_key, f"{label} 週のリセットまで", paint(fmt_duration(resets - now), "bold")))
+    if provider == GROK_PROVIDER:
+        cents = sample.get("payg_used_cents")
+        if isinstance(cents, (int, float)) and cents > 0:
+            tiles.append(("diff", f"{label} 従量課金の使用額", paint(f"${cents / 100:,.2f}", "bold")))
+    elif provider == MUSE_PROVIDER:
+        tiles.append(("diff", f"{label} window の使用率",
+                      pct_text(live("window_used_pct", "window_resets_at").get("window_used_pct"))))
     return tiles
 
 
-def dash_layout(budget, quota_ok, notes_lines, spills=None, codex=None):
+def _dash_omitted_lines(omitted, height, width, others):
+    """省いたパネル (omitted: dash_layout の省略キー) を知らせる行。
+    Grok / Muse の記録がある画面はタイルの段で高さが残らないので、週のグラフを 1 語にまとめた短い文にし、
+    幅に入らなければ「、」の区切りで次の行へ回す。無い画面は 1 行 (入らない分は枠が切る)。"""
+    names = {"heatmap": "ヒートマップ", "daily": "日ごとの縦棒",
+             **{p: f"{QUOTA_PROVIDER_LABELS[p]} の週のグラフ" for p in others}}
+    if not any(p in CLI_PROVIDERS for p in others):
+        return [f"⚠ 端末の高さ ({height} 行) が足りないため省略: " + "、".join(names[k] for k in omitted)]
+    items = [names[k] for k in omitted if k not in others]
+    charts = [QUOTA_PROVIDER_LABELS[k] for k in omitted if k in others]
+    if charts:
+        items.append("・".join(charts) + " の週のグラフ")
+    lines = [f"⚠ 高さ {height} 行に入らず省略: " + items[0]]
+    for item in items[1:]:
+        if disp_width(lines[-1] + "、" + item) <= width:
+            lines[-1] += "、" + item
+        else:
+            lines[-1] += "、"
+            lines.append("  " + item)
+    return lines
+
+
+def dash_layout(budget, quota_ok, notes_lines, spills=None, others=None, omitted_lines=lambda omitted: 1):
     """高さ budget (行数。None なら詰めない) への配分。パネルごとに枠の 2 行がかかる。
-    まずグラフの高さを最小まで詰め、それでも入らなければヒートマップ → 日ごとの縦棒 → Codex のグラフの順に省く
-    (Codex のタイルは見出しに残る。Claude の週のグラフは省かない)。
-    spills: パネルごとの「補足が上の罫線に入らず本文へ回る行数」(header / quota / codex / daily / heatmap)。
-    codex: Codex の quota.sample が無ければ None (配分は Claude だけのときと同じ)、あれば True (グラフを描ける) /
-    False (描けず 1 行のメッセージ)。Codex があると見出しにタイルの 2 段が増える。
-    -> {"quota_rows", "daily_rows", "daily", "heatmap", "codex", "omitted", "overflow"}"""
-    spills = spills or {}
+    まずグラフの高さを最小まで詰め、それでも入らなければ Muse のグラフ → Grok のグラフ → ヒートマップ →
+    日ごとの縦棒 → Codex のグラフの順に省く (タイルは見出しに残る。Claude の週のグラフは省かない)。
+    spills: パネルごとの「補足が上の罫線に入らず本文へ回る行数」(header / quota / daily / heatmap / provider 名)。
+    others: quota.sample がある Claude 以外の provider -> True (グラフを描ける) / False (描けず 1 行のメッセージ)。
+    その provider ごとに見出しにタイルの 2 段が増える。無ければ配分は Claude だけのときと同じ。
+    omitted_lines: 省略キーの一覧 -> 見出しに足す行数。
+    -> {"quota_rows", "daily_rows", "daily", "heatmap", "charts", "omitted", "overflow"}
+    charts は others のうちグラフのパネルを出すもの。"""
+    spills, others = spills or {}, others or {}
     d_min, d_max = DASH_DAILY_ROWS
     quota_fixed = 2 + (2 if quota_ok else 1)  # 枠 + 軸 2 行 / 枠 + メッセージ
-    header = DASH_HEADER_LINES + (2 if codex is not None else 0)
-    plans = [(True, True, codex is not None, []), (True, False, codex is not None, ["ヒートマップ"]),
-             (False, False, codex is not None, ["ヒートマップ", "日ごとの縦棒"])]
-    if codex is not None:
-        plans.append((False, False, False, ["ヒートマップ", "日ごとの縦棒", "Codex の週のグラフ"]))
-    for daily, heatmap, show_codex, omitted in plans:
-        charts = int(quota_ok) + int(show_codex and codex is True)  # 行数を伸縮できるグラフの数
+    header = DASH_HEADER_LINES + 2 * len(others)
+    drop_order = [k for k in ("meta", "xai", "heatmap", "daily", "openai")
+                  if k in ("heatmap", "daily") or k in others]
+    for n in range(len(drop_order) + 1):
+        omitted = drop_order[:n]
+        daily, heatmap = "daily" not in omitted, "heatmap" not in omitted
+        shown = [p for p in others if p not in omitted]
+        charts = int(quota_ok) + sum(others[p] for p in shown)  # 行数を伸縮できるグラフの数
         q_min, q_max = DASH_QUOTA_ROWS if charts else (0, 0)
-        need = (header + spills.get("header", 0) + (1 if omitted else 0) + (2 + notes_lines)
+        need = (header + spills.get("header", 0) + (omitted_lines(omitted) if omitted else 0) + (2 + notes_lines)
                 + quota_fixed + spills.get("quota", 0) + (q_min if quota_ok else 0)
-                + ((2 + (2 if codex else 1) + spills.get("codex", 0) + (q_min if codex else 0)) if show_codex else 0)
+                + sum(2 + (2 if others[p] else 1) + spills.get(p, 0) + (q_min if others[p] else 0) for p in shown)
                 + (2 + d_min + 3 + spills.get("daily", 0) if daily else 0)
                 + (2 + DASH_HEATMAP_LINES + spills.get("heatmap", 0) if heatmap else 0))
-        if budget is None or need <= budget or plans[-1][:3] == (daily, heatmap, show_codex):
-            overflow = budget is not None and need > budget
+        if budget is None or need <= budget:
             break
+    overflow = budget is not None and need > budget
     extra = 10 ** 6 if budget is None else max(0, budget - need)
     q_rows, d_rows = q_min, d_min
-    while extra > 0:  # 伸ばせるグラフ (Claude と Codex は同じ行数) と日ごとの縦棒へ 1 行ずつ
+    while extra > 0:  # 伸ばせるグラフ (週のグラフはどれも同じ行数) と日ごとの縦棒へ 1 行ずつ
         grew = False
         if q_rows < q_max and extra >= charts:
             q_rows, extra, grew = q_rows + 1, extra - charts, True
@@ -4237,7 +4298,7 @@ def dash_layout(budget, quota_ok, notes_lines, spills=None, codex=None):
         if not grew:
             break
     return {"quota_rows": q_rows, "daily_rows": d_rows, "daily": daily, "heatmap": heatmap,
-            "codex": show_codex, "omitted": omitted, "overflow": overflow}
+            "charts": shown, "omitted": omitted, "overflow": overflow}
 
 
 def _dash_daily_legend(report, width):
@@ -4273,11 +4334,10 @@ def dash_lines(valid_events, footer_completeness, footer_freshness, now, height,
     usage_events = [e for e in valid_events if e.get("event_type") == "usage.message"]
     result, rows = quota_progress(valid_events, now, {"families": {}}, QUOTA_COMPARE_WEEKS)
     quota_ok = result["status"] == "ok"
-    # Codex の quota.sample が 1 件でもあるときだけ Codex の週のグラフとタイルを足す (無ければ今と同じ画面)
-    codex_result = codex_rows = None
-    if any(is_quota_sample_of(e, CODEX_PROVIDER_DEFAULT) for e in valid_events):
-        codex_result, codex_rows = quota_progress(valid_events, now, {"families": {}}, QUOTA_COMPARE_WEEKS, CODEX_PROVIDER_DEFAULT)
-    codex_ok = None if codex_result is None else codex_result["status"] == "ok"
+    # Claude 以外は、その quota.sample が 1 件でもある provider だけ週のグラフとタイルを足す (無ければ今と同じ画面)
+    others = {p: quota_progress(valid_events, now, {"families": {}}, QUOTA_COMPARE_WEEKS, p)
+              for p in (CODEX_PROVIDER_DEFAULT, *CLI_PROVIDERS)
+              if any(is_quota_sample_of(e, p) for e in valid_events)}
     notes = _notes_lines(footer_completeness, footer_freshness)
     cw = width - 4  # パネルの中身の幅
 
@@ -4311,12 +4371,15 @@ def dash_lines(valid_events, footer_completeness, footer_freshness, now, height,
         avg = avg if avg and avg["status"] == "ok" else None
         proj = result["projection"]
         heads["quota"] = ("週の上限の推移 (見積もり)", [_quota_legend(proj, avg), _quota_legend(proj, avg, short=True)])
-    c_avg = c_proj = None
-    if codex_ok:
-        c_avg = codex_result.get("weekly_average")
-        c_avg = c_avg if c_avg and c_avg["status"] == "ok" else None
-        c_proj = codex_result["projection"]
-        heads["codex"] = ("Codex の週の上限の推移 (見積もり)", [_quota_legend(c_proj, c_avg), _quota_legend(c_proj, c_avg, short=True)])
+    drawn = {}  # グラフを描ける provider -> (平均の点列, 見込み)
+    for p, (p_result, _rows) in others.items():
+        if p_result["status"] != "ok":
+            continue
+        p_avg = p_result.get("weekly_average")
+        p_avg = p_avg if p_avg and p_avg["status"] == "ok" else None
+        drawn[p] = (p_avg, p_result["projection"])
+        heads[p] = (f"{QUOTA_PROVIDER_LABELS[p]} の週の上限の推移 (見積もり)",
+                    [_quota_legend(p_result["projection"], p_avg), _quota_legend(p_result["projection"], p_avg, short=True)])
     daily_aside = paint(f"直近 {daily_report['days']} 日 / 重み付きトークン", "dim")
     if dropped:
         daily_aside = paint(f"古い {dropped} 日を省略", "yellow") + paint(" · ", "dim") + daily_aside
@@ -4324,17 +4387,19 @@ def dash_lines(valid_events, footer_completeness, footer_freshness, now, height,
     heads["heatmap"] = ("日ごとの消費量", [paint(f"直近 {weeks} 週 / 重み付きトークン", "dim")])
     placed = {k: _fit_aside(t, c, width) for k, (t, c) in heads.items()}
     layout = dash_layout(None if height is None else height - 1, quota_ok, len(notes),
-                         {k: 1 for k, (_a, spill) in placed.items() if spill}, codex_ok)
+                         {k: 1 for k, (_a, spill) in placed.items() if spill},
+                         {p: p in drawn for p in others},
+                         lambda omitted: len(_dash_omitted_lines(omitted, height, cw, others)))
 
     def framed(key, body):
         aside, spill = placed[key]
         return panel(heads[key][0], aside, body + ([spill] if spill else []), width)
 
     head_body = dash_tiles(_dash_header_tiles(result, now), cw)
-    if codex_result is not None:
-        head_body += dash_tiles(_dash_codex_tiles(valid_events, codex_result, now), cw)
+    for p, (p_result, _rows) in others.items():
+        head_body += dash_tiles(_dash_provider_tiles(valid_events, p, p_result, now), cw)
     if layout["omitted"]:
-        head_body.append(paint(f"⚠ 端末の高さ ({height} 行) が足りないため省略: " + "、".join(layout["omitted"]), "yellow"))
+        head_body += [paint(ln, "yellow") for ln in _dash_omitted_lines(layout["omitted"], height, cw, others)]
     lines = framed("header", head_body)
 
     if quota_ok:
@@ -4343,14 +4408,16 @@ def dash_lines(valid_events, footer_completeness, footer_freshness, now, height,
         lines.extend(framed("quota", body))
     else:
         lines.extend(panel("週の上限の推移 (見積もり)", None, [paint(result["message"], "yellow")], width))
-    if layout["codex"]:
-        if codex_ok:
-            body = render_quota_chart(codex_rows, c_proj, codex_result["seven_day_resets_at"], now, c_avg, height=layout["quota_rows"],
+    for p in layout["charts"]:
+        p_result, p_rows = others[p]
+        if p in drawn:
+            p_avg, p_proj = drawn[p]
+            body = render_quota_chart(p_rows, p_proj, p_result["seven_day_resets_at"], now, p_avg, height=layout["quota_rows"],
                                       width=max(10, cw - label_w - 2), label_w=label_w)
-            lines.extend(framed("codex", body))
+            lines.extend(framed(p, body))
         else:
-            lines.extend(panel("Codex の週の上限の推移 (見積もり)", None, [paint(codex_result["message"], "yellow")], width))
-
+            title = f"{QUOTA_PROVIDER_LABELS[p]} の週の上限の推移 (見積もり)"
+            lines.extend(panel(title, None, [paint(p_result["message"], "yellow")], width))
     if layout["daily"]:
         grid, _dropped = daily_columns(daily_report["daily"], top, styles, has_other, layout["daily_rows"], cw, label_w=label_w + 1)  # +1: 他は ラベル 空白 軸の線 の並びで、縦棒は空白が無い
         lines.extend(framed("daily", grid + [" " * (label_w + 2) + _dash_daily_legend(daily_report, cw - label_w - 2)]))
@@ -5325,11 +5392,11 @@ def cmd_report(args):
             i += 2
         elif token == "--provider":
             if i + 1 >= len(args):
-                print("error: --provider requires a value (anthropic or openai)", file=sys.stderr)
+                print(f"error: --provider requires a value ({', '.join(QUOTA_PROVIDER_LABELS)})", file=sys.stderr)
                 return 1
             quota_provider = args[i + 1]
             if quota_provider not in QUOTA_PROVIDER_LABELS:
-                print(f"error: --provider expects anthropic or openai, got '{quota_provider}'", file=sys.stderr)
+                print(f"error: --provider expects one of {', '.join(QUOTA_PROVIDER_LABELS)}, got '{quota_provider}'", file=sys.stderr)
                 return 1
             i += 2
         elif token == "--periods":
@@ -5617,9 +5684,9 @@ def cmd_report(args):
 
     if quota_progress_flag:
         quota_provider = quota_provider or QUOTA_PROVIDER_DEFAULT
-        # Codex には 1% あたりのトークン数の見積もりが無い (Claude のモデル系列だけ)
-        estimate = ({"families": {}} if quota_provider == CODEX_PROVIDER_DEFAULT
-                    else estimate_quota_per_pct(valid_events, periods or QUOTA_DEFAULT_PERIODS))
+        # 1% あたりのトークン数の見積もりは Claude のモデル系列だけ
+        estimate = (estimate_quota_per_pct(valid_events, periods or QUOTA_DEFAULT_PERIODS)
+                    if quota_provider == QUOTA_PROVIDER_DEFAULT else {"families": {}})
         result, rows = quota_progress(valid_events, time.time(), estimate,
                                       QUOTA_COMPARE_WEEKS if compare_weeks is None else compare_weeks, quota_provider)
         print_quota_progress(result, rows, as_json, footer_freshness)

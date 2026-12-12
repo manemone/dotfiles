@@ -4699,6 +4699,66 @@ class ReportGroupedViewsTests(OcwMeterTestCase):
         self.assertIn("Codex 5時間の使用率", tiny)
         self.assertIn("週の上限の推移 (見積もり)", tiny)
 
+    def _seed_cli_quota_samples(self, window_resets_in_hours=1, hours=range(20, 0, -1)):
+        """Grok (週 70% 台・従量課金あり) と Muse (週 80% 台・window 33%) の quota.sample を別ファイルに足す。"""
+        now = time.time()
+        events = []
+        for provider, base, extra in (("xai", 70, {"payg_used_cents": 1234}),
+                                      ("meta", 80, {"window_used_pct": 33,
+                                                    "window_resets_at": int(now + window_resets_in_hours * 3600)})):
+            for hours_ago in hours:
+                ts = now - hours_ago * 3600
+                events.append({"event_type": "quota.sample", "schema_version": 1, "completeness": "complete",
+                               "provider": provider, "source": "grok-cli" if provider == "xai" else "muse-cli",
+                               "ts": datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z"),
+                               "idempotency_key": f"{provider}-{hours_ago}", "event_id": f"{provider}-{hours_ago}",
+                               "seven_day_used_pct": base + (20 - hours_ago) / 4,
+                               "seven_day_resets_at": int(now + 96 * 3600), **extra})
+        (pathlib.Path(self.home) / "events" / "2026-08-03.jsonl").write_text(
+            "".join(json.dumps(e) + "\n" for e in events), encoding="utf-8")
+
+    def test_grok_and_muse_quota_views_stay_separate_and_their_charts_are_dropped_first(self):
+        self._seed_quota_samples([(h, h / 4) for h in range(0, 97, 8)])
+        self._seed_codex_quota_samples([(h, 60 + (20 - h) / 2) for h in range(20, 0, -1)], five_pct=12.0)
+        env = {"TZ": "JST-9", "COLUMNS": "100"}
+
+        def dash(lines):
+            result = run_meter(["dash", "--no-ingest"], self.home, {**env, "LINES": str(lines)})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertLessEqual(len(result.stdout.splitlines()), lines - 1, result.stdout)
+            return result.stdout
+
+        before = dash(80)
+        self.assertNotRegex(before, "Grok|Muse")
+        self._seed_cli_quota_samples()
+
+        for provider, label, low in (("xai", "Grok", 70), ("meta", "Muse", 80)):
+            data = self._quota_progress_json_args(["--provider", provider])
+            self.assertEqual((data["provider"], data["status"], data["remaining_tokens"]), (provider, "ok", {}))
+            self.assertTrue(all(low <= p["seven_day_used_pct"] < low + 10 for p in data["points"]), data["points"])
+            text = run_meter(["report", "--quota-progress", "--no-ingest", "--provider", provider], self.home).stdout
+            self.assertIn(f"{label} の週の上限", text)
+        self.assertLess(self._quota_progress_json_args(["--provider", "openai"])["current_pct"], 70)
+
+        full = dash(100)
+        for text in ("Grok の週の上限の推移", "Muse の週の上限の推移", "74.8%", "84.8%", "$12.34", "33%"):
+            self.assertIn(text, full)
+        self.assertNotIn("Muse 5時間", full)
+        # 高さが足りなければ Muse → Grok の週のグラフから省き、他のパネルは残る。タイルも残る
+        outputs = [dash(lines) for lines in range(90, 29, -1)]
+        muse_only = next(o for o in outputs if "Muse の週の上限の推移" not in o)
+        self.assertIn("Grok の週の上限の推移", muse_only)
+        both = next(o for o in outputs if "Grok の週の上限の推移" not in o)
+        for text in ("Codex の週の上限の推移", "日ごとの消費量", "Grok 今週の使用率", "Muse window の使用率"):
+            self.assertIn(text, both)
+        self.assertIn("Muse・Grok・Codex の週のグラフ", dash(24))
+
+        # window のリセット時刻を過ぎた値は出さない。週の記録が 1 件だけでもタイルには値が出る
+        self._seed_cli_quota_samples(window_resets_in_hours=-1, hours=[1])
+        stale = dash(100)
+        self.assertNotIn("33%", stale)
+        self.assertIn("74.8%", stale)
+
     def test_dash_rejects_json_plain_unknown_flags_and_watch_without_a_terminal(self):
         for bad in (["--json"], ["--plain"], ["--bogus"], ["--watch", "0"], ["--watch", "x"],
                     ["--watch", "--no-ingest"], ["--watch", "5"]):

@@ -74,6 +74,19 @@ Claude Code を開かず Grok や Muse だけを使うときも枠を残すた�
 ADR DOC-2611160723 §2.6 の「Codex を除く」を「Claude 以外の CLI をまとめて除く」にした（`is_other_cli_event()`）。
 provider が null の古い記録と DeepSeek の扱いは変えない。
 
+### 2.7 表示（`dash`・`report --quota-progress --provider xai|meta`）
+
+描画と provider ごとの読み分けは Codex（ADR DOC-2611160723 §5）と同じコードを使う。1% あたりのトークン数の見積もりは無い。
+
+- `dash` は、`quota.sample` がある provider だけ見出しにタイルの段を足す。Grok は週の使用率・週のリセットまで・
+  従量課金の使用額（0 より大きいときだけ）、Muse は週の使用率・週のリセットまで・`window` の使用率。`window` は長さが
+  分からないので時間の名前を付けない。リセット時刻を過ぎた値は — にする
+- 取得は間隔が空くので、週の記録が 1 件だけで推移を描けないときも、タイルにはその値を出す
+- 高さが足りないときは、グラフの行数を詰めたあと Muse → Grok の週のグラフ → ヒートマップ → 日ごとの縦棒 → Codex の
+  グラフの順に省く。Grok / Muse のグラフを足したために Claude と Codex のパネルが省かれないようにするため。タイルは残すので、
+  極端に低い端末では画面の高さを超えうる
+- Grok / Muse の記録がある画面は、省いたことを知らせる行を短い文にして、狭い端末では折り返す
+
 ## 3. 却下した案
 
 - `usage.json` の `session`（合計）を差分で数える: fork・resume で引き継いだ履歴が混ざる
