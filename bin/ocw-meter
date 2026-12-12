@@ -2972,6 +2972,9 @@ QUOTA_FAMILIES = ("opus", "sonnet", "haiku", "fable")
 QUOTA_BUCKET_HOURS = (3, 6, 12)
 QUOTA_DEFAULT_PERIODS = 2
 QUOTA_PROVIDER_DEFAULT = "anthropic"   # report --quota-progress --provider の既定 (他は QUOTA_PROVIDER_LABELS)
+# リセット時刻が数秒ずれて記録される provider は、近い時刻を同じ週にまとめる (quota_periods)
+QUOTA_RESET_JITTER_PROVIDERS = ("openai", "xai", "meta")
+QUOTA_RESET_JITTER_SECONDS = 3600
 # A family is "unmeasurable" (not given a number) unless all hold:
 QUOTA_MIN_ACTIVE_BUCKETS = 6    # buckets with the family's usage, at the coarsest size
 QUOTA_MIN_ATTRIBUTED_PCT = 3.0  # weekly-% the fit attributes to the family, smallest size
@@ -3054,7 +3057,9 @@ def quota_periods(valid_events, n_periods, provider=QUOTA_PROVIDER_DEFAULT):
     The percentage is account-wide, so samples of every session merge.
     `provider` picks whose samples are read: "anthropic" (statusLine,
     the default), "openai" (Codex rollout), "xai" (Grok) or "meta" (Muse);
-    they never mix."""
+    they never mix. For QUOTA_RESET_JITTER_PROVIDERS, reset times within
+    QUOTA_RESET_JITTER_SECONDS of a period's largest one are that period,
+    keyed by the largest."""
     series = {}
     for e in valid_events:
         if not is_quota_sample_of(e, provider):
@@ -3066,6 +3071,13 @@ def quota_periods(valid_events, n_periods, provider=QUOTA_PROVIDER_DEFAULT):
         if not -3600 <= resets - ts.timestamp() <= 7 * 86400 + 3600:
             continue  # not a real 7-day period (stale or bogus resets_at)
         series.setdefault(resets, []).append((ts.timestamp(), pct))
+    if provider in QUOTA_RESET_JITTER_PROVIDERS:
+        merged, anchor = {}, None
+        for resets in sorted(series, reverse=True):
+            if anchor is None or anchor - resets > QUOTA_RESET_JITTER_SECONDS:
+                anchor = resets
+            merged.setdefault(anchor, []).extend(series[resets])
+        series = merged
     latest = sorted(series)[-n_periods:]
     out = {}
     for resets in latest:

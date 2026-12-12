@@ -4771,6 +4771,20 @@ class ReportGroupedViewsTests(OcwMeterTestCase):
         self.assertNotIn("33%", stale)
         self.assertIn("74.8%", stale)
 
+    def test_quota_reset_time_jitter_still_counts_as_one_week(self):
+        (pathlib.Path(self.home) / "events").mkdir(parents=True, exist_ok=True)
+        self._seed_cli_quota_samples()
+        self._seed_codex_quota_samples([(h, 60 + (20 - h) / 2) for h in range(20, 0, -1)])
+        for name in ("2026-08-03.jsonl", "2026-08-02.jsonl"):
+            path = pathlib.Path(self.home) / "events" / name
+            events = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+            for i, e in enumerate(events):
+                e["seven_day_resets_at"] += 1 if i % 20 == 5 else 0  # provider ごとに 1 件だけ 1 秒遅い
+            path.write_text("".join(json.dumps(e) + "\n" for e in events), encoding="utf-8")
+        for provider in ("openai", "xai", "meta"):
+            data = self._quota_progress_json_args(["--provider", provider])
+            self.assertEqual((data["status"], data["samples"]), ("ok", 20), data)
+
     def test_dash_rejects_json_plain_unknown_flags_and_watch_without_a_terminal(self):
         for bad in (["--json"], ["--plain"], ["--bogus"], ["--watch", "0"], ["--watch", "x"],
                     ["--watch", "--no-ingest"], ["--watch", "5"]):
