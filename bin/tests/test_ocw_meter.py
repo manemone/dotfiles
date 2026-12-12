@@ -6467,6 +6467,12 @@ class GrokMuseIngestTests(OcwMeterTestCase):
         # usage.json は丸ごと書き直される。増えた行だけが足される。
         self._grok_session("orig", 1000, turns + [self._turn("t3", "2026-12-13T00:00:05Z", {"default": (8, 0, 0, 1)})])
         self.assertEqual(len(self._ingest()), 4)
+        # 壊れた usage.json は、変わらない限り1回だけ隔離する。
+        (self.grok / "fork" / "usage.json").write_text("{broken")
+        self._ingest()
+        self._ingest()
+        quarantine = self.home / "quarantine" / "ingest-transcript.jsonl"
+        self.assertEqual(len(quarantine.read_text().splitlines()), 1)
         self.assertNotIn("SECRET", "".join(p.read_text() for p in (self.home / "events").glob("*.jsonl")))
 
     def test_muse_counts_provider_and_review_rows_once_across_parent_child_and_copies(self):
@@ -6567,6 +6573,11 @@ class CliQuotaTests(OcwMeterTestCase):
         self.assertEqual(self._refresh(self._fake("grok", self._grok_json(), code=1),
                                        self._fake("muse", '{"allowance": null}')), {})
         self.assertEqual(self._refresh("/nonexistent/grok", "/nonexistent/muse"), {})
+        # CLI が1つも無いマシンでも試行時刻を残し、描画のたびに PATH を探し直さない。
+        run_snapshot_quota("{}", self.home, extra_env={
+            "OCW_METER_CLI_QUOTA": "1", "OCW_METER_GROK_BIN": "/nonexistent/grok",
+            "OCW_METER_MUSE_BIN": "/nonexistent/muse"})
+        self.assertTrue((self.home / "state" / "cli-quota.json").is_file())
 
 
 if __name__ == "__main__":
