@@ -583,7 +583,8 @@ gh pr view <PR番号> -R <owner/name> --json baseRefName,reviews,commits
 
 3. **計画書を更新**
    - 該当行の状況を `⬜ 待機中` → `🔄 実装中` に
-   - commit + push（`git add <計画書> && git commit -m "docs: 孫N spawn" && git push`）
+   - commit + push（`git add <計画書> && git commit -m "docs: 孫N spawn" && git push`）。pre-push フックが
+     テストを流すリポでは、このスキルのどの `git push` も `pr-review-loop`「全件を流すフックと push の打ち方」の形で打つ
 
 #### 他リポの孫の spawn
 
