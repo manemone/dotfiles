@@ -106,6 +106,12 @@ OCW_METER = REPO_ROOT / "bin" / "ocw-meter"
 _HOME_FALLBACK_SCRATCH_ROOT = tempfile.mkdtemp(prefix="ocw-meter-test-home-fallbacks-")
 atexit.register(shutil.rmtree, _HOME_FALLBACK_SCRATCH_ROOT, ignore_errors=True)
 
+# どのテストからも本物の Grok / Muse の会話記録を読まず、`grok` / `muse` を呼ばない
+# （子プロセスは os.environ を引き継ぐ。必要なテストだけが上書きする）。
+os.environ["OCW_METER_GROK_SESSIONS_DIR"] = "/nonexistent-ocw-meter-test-grok-sessions"
+os.environ["OCW_METER_MUSE_SESSIONS_DIR"] = "/nonexistent-ocw-meter-test-muse-sessions"
+os.environ["OCW_METER_CLI_QUOTA"] = "0"
+
 
 def _default_home_for(home):
     digest = hashlib.sha1(str(home).encode("utf-8")).hexdigest()[:16]
@@ -4693,6 +4699,92 @@ class ReportGroupedViewsTests(OcwMeterTestCase):
         self.assertIn("Codex 5時間の使用率", tiny)
         self.assertIn("週の上限の推移 (見積もり)", tiny)
 
+    def _seed_cli_quota_samples(self, window_resets_in_hours=1, hours=range(20, 0, -1)):
+        """Grok (週 70% 台・従量課金あり) と Muse (週 80% 台・window 33%) の quota.sample を別ファイルに足す。"""
+        now = time.time()
+        events = []
+        for provider, base, extra in (("xai", 70, {"payg_used_cents": 1234}),
+                                      ("meta", 80, {"window_used_pct": 33,
+                                                    "window_resets_at": int(now + window_resets_in_hours * 3600)})):
+            for hours_ago in hours:
+                ts = now - hours_ago * 3600
+                events.append({"event_type": "quota.sample", "schema_version": 1, "completeness": "complete",
+                               "provider": provider, "source": "grok-cli" if provider == "xai" else "muse-cli",
+                               "ts": datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z"),
+                               "idempotency_key": f"{provider}-{hours_ago}", "event_id": f"{provider}-{hours_ago}",
+                               "seven_day_used_pct": base + (20 - hours_ago) / 4,
+                               "seven_day_resets_at": int(now + 96 * 3600), **extra})
+        (pathlib.Path(self.home) / "events" / "2026-08-03.jsonl").write_text(
+            "".join(json.dumps(e) + "\n" for e in events), encoding="utf-8")
+
+    def test_grok_and_muse_quota_views_stay_separate_and_their_charts_are_dropped_first(self):
+        self._seed_quota_samples([(h, h / 4) for h in range(0, 97, 8)])
+        self._seed_codex_quota_samples([(h, 60 + (20 - h) / 2) for h in range(20, 0, -1)], five_pct=12.0)
+        env = {"TZ": "JST-9", "COLUMNS": "100"}
+
+        def dash(lines):
+            result = run_meter(["dash", "--no-ingest"], self.home, {**env, "LINES": str(lines)})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertLessEqual(len(result.stdout.splitlines()), lines - 1, result.stdout)
+            return result.stdout
+
+        before = dash(80)
+        self.assertNotRegex(before, "Grok|Muse")
+        self._seed_cli_quota_samples()
+
+        for provider, label, low in (("xai", "Grok", 70), ("meta", "Muse", 80)):
+            data = self._quota_progress_json_args(["--provider", provider])
+            self.assertEqual((data["provider"], data["status"], data["remaining_tokens"]), (provider, "ok", {}))
+            self.assertTrue(all(low <= p["seven_day_used_pct"] < low + 10 for p in data["points"]), data["points"])
+            text = run_meter(["report", "--quota-progress", "--no-ingest", "--provider", provider], self.home).stdout
+            self.assertIn(f"{label} の週の上限", text)
+        self.assertLess(self._quota_progress_json_args(["--provider", "openai"])["current_pct"], 70)
+
+        full = dash(100)
+        for text in ("Grok の週の上限の推移", "Muse の週の上限の推移", "74.8%", "84.8%", "$12.34", "33%"):
+            self.assertIn(text, full)
+        self.assertNotIn("Muse 5時間", full)
+        # 高さが足りなければ Muse → Grok の週のグラフから省き、他のパネルは残る。タイルも残る
+        outputs = [dash(lines) for lines in range(90, 29, -1)]
+        muse_only = next(o for o in outputs if "Muse の週の上限の推移" not in o)
+        self.assertIn("Grok の週の上限の推移", muse_only)
+        both = next(o for o in outputs if "Grok の週の上限の推移" not in o)
+        for text in ("Codex の週の上限の推移", "日ごとの消費量", "Grok 今週の使用率", "Muse window の使用率"):
+            self.assertIn(text, both)
+        # 80 桁 × 24 行で注記に警告が 2 つ (古い ingest・不正な行) 出ても収まり、省略の注記は切れない
+        state = pathlib.Path(self.home) / "state"
+        state.mkdir(exist_ok=True)
+        (state / "ingest-cursor.json").write_text(json.dumps({"files": {}, "last_ingest_at": "2026-01-01T00:00:00Z"}), encoding="utf-8")
+        (pathlib.Path(self.home) / "events" / "2026-08-04.jsonl").write_text("broken\n", encoding="utf-8")
+        for columns in ("80", "50"):
+            env["COLUMNS"] = columns
+            small = dash(24 if columns == "80" else 60)
+            for text in ("ingest の鮮度", "不正行", "の週のグラフ"):
+                self.assertIn(text, small)
+            omitted = small[small.index("省略:"):small.index("╯")]
+            self.assertNotIn("…", omitted)
+        env["COLUMNS"] = "100"
+
+        # window のリセット時刻を過ぎた値は出さない。週の記録が 1 件だけでもタイルには値が出る
+        self._seed_cli_quota_samples(window_resets_in_hours=-1, hours=[1])
+        stale = dash(100)
+        self.assertNotIn("33%", stale)
+        self.assertIn("74.8%", stale)
+
+    def test_quota_reset_time_jitter_still_counts_as_one_week(self):
+        (pathlib.Path(self.home) / "events").mkdir(parents=True, exist_ok=True)
+        self._seed_cli_quota_samples()
+        self._seed_codex_quota_samples([(h, 60 + (20 - h) / 2) for h in range(20, 0, -1)])
+        for name in ("2026-08-03.jsonl", "2026-08-02.jsonl"):
+            path = pathlib.Path(self.home) / "events" / name
+            events = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+            for i, e in enumerate(events):
+                e["seven_day_resets_at"] += 1 if i % 20 == 5 else 0  # provider ごとに 1 件だけ 1 秒遅い
+            path.write_text("".join(json.dumps(e) + "\n" for e in events), encoding="utf-8")
+        for provider in ("openai", "xai", "meta"):
+            data = self._quota_progress_json_args(["--provider", provider])
+            self.assertEqual((data["status"], data["samples"]), ("ok", 20), data)
+
     def test_dash_rejects_json_plain_unknown_flags_and_watch_without_a_terminal(self):
         for bad in (["--json"], ["--plain"], ["--bogus"], ["--watch", "0"], ["--watch", "x"],
                     ["--watch", "--no-ingest"], ["--watch", "5"]):
@@ -6377,6 +6469,201 @@ class CodexRolloutIngestTests(OcwMeterTestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("codex", result.stdout.lower())
         self.assertEqual(result.stderr, "")
+
+
+class GrokMuseIngestTests(OcwMeterTestCase):
+    """Grok の usage.json と Muse の session.jsonl の取り込み。実物は会話本文を
+    含むので、形だけを写した合成値を使う。"""
+
+    MICROS = 1_800_000_000_000_000
+
+    def setUp(self):
+        super().setUp()
+        base = pathlib.Path(self.tmpdir.name)
+        self.grok = base / "grok-sessions"
+        self.muse = base / "muse-sessions"
+        self.no_claude = base / "no-claude-projects"
+
+    def _ingest(self):
+        result = run_ingest(self.home, self.no_claude, extra_env={
+            "OCW_METER_GROK_SESSIONS_DIR": str(self.grok), "OCW_METER_MUSE_SESSIONS_DIR": str(self.muse)})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return {e["message_id"]: e for e in read_events(self.home) if e.get("event_type") == "usage.message"}
+
+    @staticmethod
+    def _turn(turn_id, ended, models):
+        return {"turnId": turn_id, "endedAt": ended, "modelUsage": {
+            m: {"inputTokens": i, "cachedReadTokens": c, "cacheCreationTokens": w, "outputTokens": o, "reasoningTokens": 1}
+            for m, (i, c, w, o) in models.items()}}
+
+    def _grok_session(self, name, created, turns):
+        d = self.grok / name
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "meta.json").write_text(json.dumps({"createdAtMs": created, "workspacePaths": ["/nonexistent/grok-cwd"],
+                                                 "title": "SECRET-TITLE"}))
+        (d / "usage.json").write_text(json.dumps({"sessionId": name, "turns": turns}))
+
+    def _muse_line(self, event, seq=1):
+        return json.dumps({"recorded_at": self.MICROS + seq, "payload_type": "runtime.session",
+                           "payload": {"kind": "event", "run_id": "r", "event": event}})
+
+    def _muse_usage(self, usage_id, owner, numbers, family="provider", seq=1):
+        inp, cached, out = numbers
+        return self._muse_line({"kind": "goal_usage_attribution", "record": {
+            "usage_id": usage_id, "usage_family": family, "owner": {"owner_type": owner},
+            "quantity": {"input_tokens": inp, "cached_tokens": cached, "output_tokens": out, "reasoning_tokens": 0}}}, seq)
+
+    def _muse_completed(self, numbers, write=0):
+        inp, cached, out = numbers
+        return self._muse_line({"kind": "model_completed", "model": "muse-main", "usage": {
+            "input_tokens": inp, "cached_tokens": cached, "cache_write_tokens": write,
+            "output_tokens": out, "reasoning_tokens": 0}})
+
+    def _muse_review(self, review_id):
+        return self._muse_line({"kind": "automated_review_completed", "review_id": review_id,
+                                "model": {"model_id": "muse-review"},
+                                "usage": {"input_tokens": 30, "cached_input_tokens": 10, "output_tokens": 5,
+                                          "reasoning_tokens": 0}})
+
+    def _muse_write(self, relative, lines, mode="w"):
+        path = self.muse / "2026" / "12" / "13" / relative / "session.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, mode, encoding="utf-8") as fh:
+            fh.write("".join(line + "\n" for line in lines))
+
+    def test_grok_maps_turns_per_model_and_never_counts_a_row_twice(self):
+        turns = [
+            self._turn("t1", "2026-12-13T00:00:01Z", {"default": (100, 60, 5, 20), "composer-x": (10, 0, 0, 2)}),
+            self._turn("usage:child-id:1:2:3", "2026-12-13T00:00:02Z", {"default": (50, 0, 0, 7)}),
+            self._turn("t2", "2026-12-13T00:00:03Z", {}),
+            {"turnId": "failed:x", "endedAt": "2026-12-13T00:00:04Z"},
+        ]
+        self._grok_session("orig", 1000, turns)
+        # fork: 行が同じ turnId で、あるいは振り直した turnId で複製される。
+        self._grok_session("fork", 2000, [turns[0], {**turns[1], "turnId": "regenerated"}])
+        events = self._ingest()
+        self.assertEqual(sorted(events), ["grok:t1:composer-x", "grok:t1:default", "grok:usage:child-id:1:2:3:default"])
+        main = events["grok:t1:default"]
+        self.assertEqual((main["provider"], main["source"], main["cost_basis"], main["cost_estimate_usd"]),
+                         ("xai", "grok-cli", "subscription", None))
+        self.assertEqual((main["input_tokens"], main["cache_read_input_tokens"], main["cache_creation_input_tokens"],
+                          main["output_tokens"], main["reasoning_tokens"]), (35, 60, 5, 20, 1))
+        self.assertEqual((main["session_id"], main["worktree"], main["is_sidechain"]), ("orig", "/nonexistent/grok-cwd", False))
+        self.assertEqual(events["grok:usage:child-id:1:2:3:default"]["agent_id"], "child-id")
+        # usage.json は丸ごと書き直される。増えた行だけが足される。
+        self._grok_session("orig", 1000, turns + [self._turn("t3", "2026-12-13T00:00:05Z", {"default": (8, 0, 0, 1)})])
+        self.assertEqual(len(self._ingest()), 4)
+        # 壊れた usage.json は、変わらない限り1回だけ隔離する。
+        (self.grok / "fork" / "usage.json").write_text("{broken")
+        self._ingest()
+        self._ingest()
+        quarantine = self.home / "quarantine" / "ingest-transcript.jsonl"
+        self.assertEqual(len(quarantine.read_text().splitlines()), 1)
+        self.assertNotIn("SECRET", "".join(p.read_text() for p in (self.home / "events").glob("*.jsonl")))
+
+    def test_muse_counts_provider_and_review_rows_once_across_parent_child_and_copies(self):
+        route = json.dumps({"payload_type": "runtime.session.route_facts",
+                            "payload": {"record": {"cwd": "/nonexistent/muse-cwd"}}})
+        self._muse_write("parent", [
+            route,
+            json.dumps({"payload": {"event": {"kind": "user_message", "text": "SECRET-BODY"}}}),
+            self._muse_usage("u1", "main_root", (100, 40, 10)),
+        ])
+        first = self._ingest()["muse:u1"]
+        self.assertIsNone(first["model"])
+        # 対になる model_completed は次の取り込みで届くことがある。使用量は増やさずモデル名だけ補う。
+        self._muse_write("parent", [
+            self._muse_completed((100, 40, 10), write=15),
+            self._muse_usage("tool1", "main_root", (0, 0, 0), family="tool"),
+            self._muse_usage("u2", "reminder_child", (20, 0, 3)),
+            self._muse_review("rv1"),
+        ], mode="a")
+        self._muse_write("parent/subagent/kid", [self._muse_usage("u3", "native_child", (9, 0, 1))])
+        self._muse_write("kid", [self._muse_review("rv2")])
+        # fork で複製された行。
+        self._muse_write("zfork", [self._muse_usage("u1", "main_root", (100, 40, 10)),
+                                   self._muse_completed((100, 40, 10))])
+        events = self._ingest()
+        self.assertEqual(sorted(events), ["muse:review:rv1", "muse:review:rv2", "muse:u1", "muse:u2", "muse:u3"])
+        u1 = events["muse:u1"]
+        self.assertEqual((u1["provider"], u1["model"], u1["session_id"], u1["is_sidechain"]),
+                         ("meta", "muse-main", "parent", False))
+        self.assertEqual((u1["input_tokens"], u1["cache_read_input_tokens"], u1["cache_creation_input_tokens"],
+                          u1["output_tokens"]), (45, 40, 15, 10))
+        self.assertIsNone(events["muse:u2"]["model"])
+        for key in ("muse:u2", "muse:u3", "muse:review:rv1", "muse:review:rv2"):
+            self.assertTrue(events[key]["is_sidechain"], key)
+        self.assertEqual({events[k]["worktree"] for k in events}, {"/nonexistent/muse-cwd"})
+        self.assertEqual((events["muse:u3"]["session_id"], events["muse:review:rv2"]["agent_id"]), ("parent", "kid"))
+        self.assertEqual(sorted(self._ingest()), sorted(events))
+        self.assertNotIn("SECRET", "".join(p.read_text() for p in (self.home / "events").glob("*.jsonl")))
+
+
+class CliQuotaTests(OcwMeterTestCase):
+    """`refresh-cli-quota`（`grok usage` / `muse usage` の取得）。"""
+
+    def _fake(self, name, output, code=0):
+        path = pathlib.Path(self.tmpdir.name) / name
+        path.write_text(f"#!/bin/sh\ncat <<'JSON'\n{output}\nJSON\nexit {code}\n")
+        path.chmod(0o755)
+        return str(path)
+
+    def _refresh(self, grok, muse):
+        result = run_meter(["refresh-cli-quota"], self.home, extra_env={
+            "OCW_METER_CLI_QUOTA": "1", "OCW_METER_GROK_BIN": grok, "OCW_METER_MUSE_BIN": muse})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return {e["provider"]: e for e in read_events(self.home) if e.get("event_type") == "quota.sample"}
+
+    def _grok_json(self, **over):
+        return json.dumps({"status": "ok", "period": "weekly", "usedPercent": 97.5, "plan": "SECRET-PLAN",
+                           "resetsAt": "2099-01-01T00:00:00Z", "payAsYouGo": {"usedCents": 3},
+                           "partialFailure": None, **over})
+
+    MUSE_JSON = json.dumps({"allowance": {"tier": "SECRET-TIER", "weekly": {"usedPercent": 98, "resetsAtMs": 4070908800000},
+                                          "window": {"usedPercent": 99, "resetsAtMs": 4070908800000}}})
+
+    def test_values_are_recorded_and_stay_out_of_claude_and_codex_quota(self):
+        claude = run_snapshot_quota(json.dumps({"session_id": "s", "rate_limits": {
+            "five_hour": {"used_percentage": 11, "resets_at": int(time.time()) + 3600},
+            "seven_day": {"used_percentage": 12, "resets_at": int(time.time()) + 86400}}}), self.home)
+        self.assertEqual(claude.returncode, 0, claude.stderr)
+        views = (["--month", time.strftime("%Y-%m", time.gmtime()), "--json"], ["--quota-progress", "--json"],
+                 ["--quota-progress", "--provider", "openai", "--json"])
+
+        def snapshot():
+            out = []
+            for view in views:
+                result = run_meter(["report", *view, "--no-ingest"], self.home)
+                data = json.loads(result.stdout)
+                # completeness 等の「保存している全イベント」の集計は増えて当然なので、枠の値だけを比べる。
+                out.append(data["capacity"] if "capacity" in data else
+                           {k: data.get(k) for k in ("status", "samples", "seven_day_resets_at", "weeks")})
+            return out
+
+        before = snapshot()
+        self.assertEqual((before[0]["seven_day_used_pct_max"], before[1]["samples"]), (12, 1))
+        samples = self._refresh(self._fake("grok", self._grok_json()), self._fake("muse", self.MUSE_JSON))
+        xai, meta = samples["xai"], samples["meta"]
+        self.assertEqual((xai["seven_day_used_pct"], xai["payg_used_cents"], xai["plan_source"]), (97.5, 3, "grok-cli"))
+        self.assertEqual((meta["seven_day_used_pct"], meta["window_used_pct"], meta["seven_day_resets_at"]),
+                         (98, 99, 4070908800))
+        self.assertNotIn("five_hour_used_pct", meta)
+        self.assertNotIn("SECRET", json.dumps(samples))
+        self.assertEqual(snapshot(), before)
+
+    def test_failures_and_missing_values_write_nothing_without_blocking_the_other_cli(self):
+        samples = self._refresh(self._fake("grok", self._grok_json(partialFailure="x")),
+                                self._fake("muse", self.MUSE_JSON))
+        self.assertEqual(sorted(samples), ["meta"])
+        self.home = pathlib.Path(self.tmpdir.name) / "second"
+        self.assertEqual(self._refresh(self._fake("grok", self._grok_json(), code=1),
+                                       self._fake("muse", '{"allowance": null}')), {})
+        self.assertEqual(self._refresh("/nonexistent/grok", "/nonexistent/muse"), {})
+        # CLI が1つも無いマシンでも試行時刻を残し、描画のたびに PATH を探し直さない。
+        run_snapshot_quota("{}", self.home, extra_env={
+            "OCW_METER_CLI_QUOTA": "1", "OCW_METER_GROK_BIN": "/nonexistent/grok",
+            "OCW_METER_MUSE_BIN": "/nonexistent/muse"})
+        self.assertTrue((self.home / "state" / "cli-quota.json").is_file())
 
 
 if __name__ == "__main__":

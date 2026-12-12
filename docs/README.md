@@ -125,6 +125,8 @@
 | DOC-2611010251 | [transcript-retention-days.md](adr/DOC-2611010251_transcript-retention-days.md) | Claude Code の transcript の保持期間 `cleanupPeriodDays` を 90 日にした決定。ingest 前に transcript が消えた欠落の仕組み・自動の取り込みの「保険」である理由・ディスク使用量の実測と 30/90/180/365 の比較・`0` が検証エラーである出典・`settings.machine.json` での上書き |
 | DOC-2612050828 | [windows-terminal-appearance.md](adr/DOC-2612050828_windows-terminal-appearance.md) | Windows Terminal の見た目を、`settings.json` の `profiles.defaults` と配色へのマージで配る決定。symlink・JSON フラグメント・手順のみを却下した理由、フォントのユーザー単位インストール、`HOME` を差し替えた実行でスキップする理由 |
 | DOC-2612102046 | [machine-hooks-concat.md](adr/DOC-2612102046_machine-hooks-concat.md) | `settings.machine.json` の `hooks` を配布物の `hooks` にイベント名ごとに連結する決定（issue #117）。JSON として等しいエントリは重複させない・machine 設定から配布物のフックを外す手段は作らない・警告だけを出す案と無効化の一覧を用意する案の却下理由を記録 |
+| DOC-2612130308 | [grok-muse-settings.md](adr/DOC-2612130308_grok-muse-settings.md) | Grok と Muse の既定の設定とマシン固有の設定を配る決定。Grok は `managed_config.toml` を印つきの実ファイルで書き出し、Muse は `settings.json` に重ねる。確かめた事実と未確認の点、却下した案を記録 |
+| DOC-2612130314 | [grok-muse-ingest.md](adr/DOC-2612130314_grok-muse-ingest.md) | `ocw-meter` が Grok と Muse の使用量を `ingest` で取り込み、利用枠を裏で取得する決定。読む場所と数える行、重複の避け方、枠の取得間隔、`report` / `dash` の表示を記録 |
 
 ### planning/ — ロードマップ・計画
 
@@ -147,6 +149,7 @@
 | DOC-2610110211 | [ruby-defaults_計画.md](planning/DOC-2610110211_ruby-defaults_計画.md) | Ruby のリポジトリの既定（RSpec・厳しめの RuboCop）を repo-baseline テンプレートとスキルに持たせる傘ブランチ計画書（傘 `ruby-defaults`）。Ruby のときだけ生成する `.rubocop.yml`・RSpec の足場・`files:` 付きのフック、テンプレート自身の `tools/doc-id` を RuboCop に通すこと、道具のテストの形から規約を推測しないことを書くスキルの更新の3本の孫へ分解したもの |
 | DOC-2610110426 | [copier-update_計画.md](planning/DOC-2610110426_copier-update_計画.md) | repo-baseline テンプレートで `copier update` を使えるようにする傘ブランチ計画書（傘 `copier-update`）。dotfiles のルートへ `copier.yml` を移して `_subdirectory` でテンプレートの中身を指す入口の移動、スキルの update の手順の書き直し、既に撒いたリポジトリ（3リポ）の移行の手順書の3本の孫へ分解したもの |
 | DOC-2611032048 | [ds-cost-down_計画.md](planning/DOC-2611032048_ds-cost-down_計画.md) | claude-ds（DeepSeek）の費用を下げる傘ブランチ計画書（傘 `ds-cost-down`）。自動圧縮の位置の引き下げ・self-compact の規則の見直し・UI 確認役を別ペインにする仕組みと、他リポの孫 |
+| DOC-2612130302 | [grok-muse-support_計画.md](planning/DOC-2612130302_grok-muse-support_計画.md) | Grok CLI と Muse Code の使用量を `ocw-meter` で記録し、設定を dotfiles で扱う傘ブランチ計画書（傘 `grok-muse-support`） |
 
 ### reference/ — 運用リファレンス
 

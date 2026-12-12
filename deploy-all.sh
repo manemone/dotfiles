@@ -270,6 +270,24 @@ cmd_status() {
     log_info "Machine settings: $_cs_machine_path (not created yet — will be created empty on next deploy)"
   fi
 
+  _cs_grok_src="$(dotfiles_current_link)/grok/managed_config.toml"
+  if [ -d "$(skill_agent_home grok)" ] && [ -f "$_cs_grok_src" ]; then
+    _cs_grok_dst="$(skill_agent_home grok)/managed_config.toml"
+    case "$(grok_managed_config_state "$_cs_grok_src")" in
+      same) log_info "Grok default settings: $_cs_grok_dst (up to date)" ;;
+      missing) log_warn "Grok default settings: $_cs_grok_dst is missing — redeploy to restore it" ;;
+      differs) log_warn "Grok default settings: $_cs_grok_dst differs from the deployed source — redeploy to restore it" ;;
+      foreign) log_warn "Grok default settings: $_cs_grok_dst was not written by dotfiles (left alone)" ;;
+    esac
+  fi
+
+  _cs_muse_machine_path="$(dotfiles_muse_machine_json_path)"
+  if [ -f "$_cs_muse_machine_path" ]; then
+    log_info "Muse machine settings: $_cs_muse_machine_path (exists)"
+  else
+    log_info "Muse machine settings: $_cs_muse_machine_path (not created)"
+  fi
+
   _cs_machine_md_path="$(dotfiles_machine_md_path)"
   if [ -f "$_cs_machine_md_path" ]; then
     log_info "Machine personalization (CLAUDE.machine.md): $_cs_machine_md_path (exists)"
@@ -495,6 +513,13 @@ cmd_rollback() {
   log_info "Note: ~/.codex/AGENTS.md is a symlink, but to a generated file outside any"
   log_info "generation — rollback does not regenerate it. Run 'persona --regen' (or"
   log_info "re-run codex/deploy.sh) from the target generation if it also needs to go back."
+  # Grok's managed_config.toml and Muse's settings.json are real files too
+  # (ADR DOC-2612130308), so switching current leaves them as last deployed.
+  log_info "Note: rollback does not revert Grok's managed_config.toml (which may set"
+  log_info "permission_mode = \"always-approve\") or Muse's settings.json. To go back for Grok,"
+  log_info "re-run grok/deploy.sh from the target generation; if that generation has no"
+  log_info "grok/managed_config.toml, delete the file or override it in config.toml."
+  log_info "For Muse, edit settings.json by hand (re-running muse/deploy.sh only overlays)."
   return 0
 }
 
