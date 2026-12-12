@@ -17,7 +17,29 @@ set -euo pipefail
 
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/reboot-recovery"
 BOOT_LOG="$STATE_DIR/boot.log"
-TASK_NAME="dotfiles-reboot-recovery"
+# 起動時タスクの名前（PC ごとに変えられる）。優先順位: 環境変数 REBOOTCTL_TASK_NAME > 置き場のファイル > 既定。
+# cron の watch と対話のシェルの pause は環境変数を共有しないので、同じ値を見せたいときはファイルに書く
+# （1行目だけ読む。例: echo <名前> > ~/.config/reboot-recovery/task-name）
+TASK_NAME_FILE="${REBOOTCTL_TASK_NAME_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/reboot-recovery/task-name}"
+TASK_NAME="${REBOOTCTL_TASK_NAME:-}"
+if [ -z "$TASK_NAME" ] && [ -r "$TASK_NAME_FILE" ]; then
+  IFS= read -r TASK_NAME <"$TASK_NAME_FILE" || true
+fi
+# 前後の空白（行末の \r を含む）は落とす
+TASK_NAME=${TASK_NAME#"${TASK_NAME%%[![:space:]]*}"}
+TASK_NAME=${TASK_NAME%"${TASK_NAME##*[![:space:]]}"}
+TASK_NAME="${TASK_NAME:-dotfiles-reboot-recovery}"
+# 名前は PowerShell の単引用符の中へそのまま入れるので、英数字と . _ - 以外は受けない。
+# 断るのは、名前を使うコマンド（main の require_task_name）だけ。名前を使わない boot / netuse-boot が、
+# 手で書き損じた名前で止まると、再起動のあとに Herdr も会話も戻らない（理由が見える場所も無い）ので、
+# そちらは既定の名前に置き換えて進む
+TASK_NAME_INVALID=""
+case "$TASK_NAME" in
+  *[!A-Za-z0-9._-]*)
+    TASK_NAME_INVALID=$TASK_NAME
+    TASK_NAME="dotfiles-reboot-recovery"
+    ;;
+esac
 # WSL の cron は PATH に Windows 側を足さないので、powershell.exe の置き場所を自分で足す
 # （status も watch も同じ条件で読めるよう、全コマンドに効かせる）
 WIN_PS_DIR="${REBOOTCTL_WIN_PS_DIR:-/mnt/c/Windows/System32/WindowsPowerShell/v1.0}"
@@ -39,8 +61,11 @@ NAS_MOUNT="${REBOOTCTL_NAS_MOUNT:-}"
 # 末尾の / は落とす（/proc/self/mounts の表記と突き合わせるため。/ だけは残す）
 while [ "${#NAS_MOUNT}" -gt 1 ] && [ "${NAS_MOUNT%/}" != "$NAS_MOUNT" ]; do NAS_MOUNT=${NAS_MOUNT%/}; done
 NAS_UNC="${REBOOTCTL_NAS_UNC:-}"
-# 起動時の net use（cmd_netuse）が読む資格情報（cifs の credentials 形式。root 600）
-NAS_CREDENTIALS="${REBOOTCTL_NAS_CREDENTIALS:-/etc/nas-credentials}"
+# setup が起動時タスクの操作に足す、共有を張る Windows 側のスクリプト（Windows 形式のパス。例: C:/<場所>/<名前>.ps1）。
+# 張る仕事はこのリポの外のスクリプトが受け持つ（資格情報はここでは扱わない。ADR DOC-2611151248 §9）
+NAS_MAP_SCRIPT="${REBOOTCTL_NAS_MAP_SCRIPT:-}"
+# netuse が UNC に届くかを確かめるときの待ち時間の上限（秒）
+NETUSE_WAIT="${REBOOTCTL_NETUSE_WAIT:-30}"
 
 POLICY_KEY_AU='HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU'
 UX_KEY='HKLM:\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings'
@@ -53,15 +78,18 @@ Usage: rebootctl <command>
   status [--json]   Windows の再起動ポリシー・アクティブ時間・最終起動時刻・起動タスクの登録・
                     Herdr サーバの生死・NAS に届くか（REBOOTCTL_NAS_MOUNT / REBOOTCTL_NAS_UNC が
                     設定されているとき）を読む（何も書き換えない）
-  setup             管理者 PowerShell に貼るコマンドを表示する（このコマンドは何も実行しない）
+  setup             管理者 PowerShell に貼るコマンドを表示する（このコマンドは何も実行しない）。
+                    REBOOTCTL_NAS_UNC と REBOOTCTL_NAS_MAP_SCRIPT があれば、共有を張るスクリプトを
+                    先に呼んでから netuse-boot へ進む操作にする
   pause [--shutdown]
                     起動タスクを無効にする。WSL のイメージの圧縮・エクスポートの前に使う（無効のあいだは
                     WSL が落ちても起き直らない）。--shutdown は、無効にできたあとで wsl.exe --shutdown も打つ
                     （走っている会話・学習がすべて止まる。打つ時刻は自分で決めること）
   resume            起動タスクを有効に戻す（WSL が止まっているときは、PowerShell で戻す。pause の表示を参照）
   netuse <//ホスト/共有>
-                    root で呼ぶ。/etc/nas-credentials の資格情報で、Windows 側に NAS の UNC を
-                    net use で張る（失敗しても 0 で終わる）
+                    Windows から NAS の UNC に届くかを確かめ、boot.log の「netuse:」の行に書く。
+                    張りはしない（張るのは、起動時タスクが先に呼ぶ Windows 側のスクリプトの仕事）。
+                    届かなくても確かめられなくても 0 で終わる
   netuse-boot <//ホスト/共有> <ユーザー名> [boot の引数...]
                     root で呼ぶ。netuse のあと、同じ起動の中でユーザーに切り替えて boot を呼ぶ
                     （起動時タスクの操作。切り替えで WSL_INTEROP を落とさない）
@@ -141,7 +169,7 @@ windows_test_path() {
     return 0
   }
   local p=${1//\'/\'\'} out
-  out=$(timeout 30 powershell.exe -NoProfile -NonInteractive -Command \
+  out=$(timeout "${2:-30}" powershell.exe -NoProfile -NonInteractive -Command \
     "(Test-Path -LiteralPath '$p')" 2>/dev/null | tr -d '\r') || out=""
   case "$out" in
     True) printf 'yes' ;;
@@ -150,8 +178,8 @@ windows_test_path() {
   esac
 }
 
-# 起動時タスク（S4U）のログオンには NAS の資格情報が無いので、タスクの最初の操作で netuse を呼んで張る
-# （ADR DOC-2611151248 §8）。張れていれば UNC に届く。届かないときは boot.log の「netuse:」の行を見る。
+# 起動時タスク（S4U）のログオンには NAS の資格情報が無いので、タスクの操作の中で共有を張るスクリプトを先に呼ぶ
+# （ADR DOC-2611151248 §9）。張れていれば UNC に届く。届かないときは boot.log の「netuse:」の行を見る。
 nas_windows_unc() {
   [ -n "$NAS_UNC" ] || {
     printf 'skipped'
@@ -282,7 +310,7 @@ cmd_status() {
   nas_line 'Windows から UNC で' "$nas_unc"
   nas_line 'Windows から WSL のマウント経由で' "$nas_via"
   if [ "$nas_unc" = no ] && [ "$nas_via" = yes ]; then
-    printf '  → WSL のマウントは生きているのに UNC に届きません。起動時の net use が失敗した可能性があります。boot.log の「netuse:」の行を見てください\n'
+    printf '  → WSL のマウントは生きているのに UNC に届きません。起動時に共有が張れなかった可能性があります。boot.log の「netuse:」の行を見てください（張るのは、起動時タスクが先に呼ぶ Windows 側のスクリプトです）\n'
   fi
 }
 
@@ -298,11 +326,11 @@ nas_line() {
 }
 
 # ── netuse（起動時タスクの中で root が呼ぶ） ───────────────
-# S4U のログオンには NAS の資格情報が無いので、/etc/nas-credentials の資格情報で Windows 側に UNC を張る
-# （このタスクのログオンの中の net use。同じタスクで起きる WSL から呼ぶ Windows のプログラムにも効く。ADR DOC-2611151248 §8）。
-# - パスワードは net.exe の引数で渡す（標準入力で渡す形は実機で通らなかった。動いているあいだだけ引数に載る）
-# - ログには終了コードと、パスワードを伏せた net.exe の出力だけを書く
-# - 失敗しても、既に張ってあっても、常に 0 で終わる（後ろの boot を止めない。冪等）
+# 共有を張る仕事は、タスクの同じ wsl.exe の起動の中で netuse-boot の直前に呼ぶ Windows 側のスクリプトが受け持つ
+# （資格情報を復号して張る。このリポの外で配る。ADR DOC-2611151248 §9）。ここは、その結果として
+# UNC に届くかを確かめて boot.log に書くだけで、資格情報も net.exe も扱わない。
+# - 届かなくても、確かめられなくても、常に 0 で終わる（後ろの boot を止めない。冪等）
+# - 待ち時間には上限がある（REBOOTCTL_NETUSE_WAIT 秒）
 netuse_log() {
   # root が作ったログ・フォルダを持ち主が使えなくならないよう、無いときは $HOME の持ち主に合わせて作る
   if [ ! -d "$STATE_DIR" ]; then
@@ -316,40 +344,22 @@ netuse_log() {
 }
 
 cmd_netuse() {
-  local unc=${1:-} user pass domain
+  local unc=${1:-} res
   unc=${unc//\//\\}
   if [ -z "$unc" ]; then
-    netuse_log "netuse: 張る先 (UNC) が渡されていないので何もしない"
+    netuse_log "netuse: 確かめる先 (UNC) が渡されていないので何もしない"
     return 0
   fi
-  if ! user=$(sed -n 's/^username=//p' "$NAS_CREDENTIALS" 2>/dev/null | head -n1) || [ -z "$user" ]; then
-    netuse_log "netuse: 資格情報 ($NAS_CREDENTIALS) を読めないので何もしない"
-    return 0
-  fi
-  pass=$(sed -n 's/^password=//p' "$NAS_CREDENTIALS" 2>/dev/null | head -n1)
-  domain=$(sed -n 's/^domain=//p' "$NAS_CREDENTIALS" 2>/dev/null | head -n1)
-  [ -z "$domain" ] || user="$domain\\$user"
-  local net=net.exe
-  command -v "$net" >/dev/null 2>&1 || net=${REBOOTCTL_NET_EXE:-/mnt/c/Windows/System32/net.exe}
-  [ -x "$(command -v "$net" 2>/dev/null)" ] || {
-    netuse_log "netuse: net.exe が見つからないので何もしない"
-    return 0
-  }
-  # パスワードは引数で渡す（標準入力で渡す形は、実機の S4U のタスクでは通らなかった。ADR DOC-2611151248 §8）。
-  # 引数に載るのは net.exe が動いているあいだだけ（上限30秒）
-  local out rc=0
-  out=$(timeout 30 "$net" use "$unc" "$pass" "/user:$user" /persistent:no 2>&1 </dev/null) || rc=$?
-  [ -z "$pass" ] || out=${out//"$pass"/'***'}
-  out=$(printf '%s' "$out" | tr -d '\r' | head -c 200 | tr '\n' ' ')
-  if [ "$rc" = 0 ]; then
-    netuse_log "netuse: $unc を張った"
-  else
-    netuse_log "netuse: $unc を張れなかった（終了コード $rc）（続行）: $out"
-  fi
+  res=$(windows_test_path "$unc" "$NETUSE_WAIT")
+  case "$res" in
+    yes) netuse_log "netuse: $unc に届く" ;;
+    no) netuse_log "netuse: $unc に届かない（続行）。共有を張るスクリプトの結果を確かめること" ;;
+    *) netuse_log "netuse: $unc に届くか確かめられなかった（続行）" ;;
+  esac
   return 0
 }
 
-# 起動時タスクの操作（root で呼ぶ）。net use を張ったあと、同じ wsl.exe の起動の中でユーザーに切り替えて boot を続ける。
+# 起動時タスクの操作（root で呼ぶ）。UNC に届くかを記録したあと、同じ wsl.exe の起動の中でユーザーに切り替えて boot を続ける。
 # 呼ぶ先は REBOOTCTL_BOOT_CMD で差し替えられる（実機の試験用。既定は ~/bin/rebootctl boot）。
 # 切り替えで WSL_INTEROP 等の環境を捨てない（捨てると Windows のプログラムの呼び出しが別の口へ行く）。
 #   rebootctl netuse-boot <//ホスト/共有> <ユーザー名> [boot の引数...]
@@ -387,18 +397,51 @@ cmd_netuse_boot() {
 # ── setup（表示だけ。ここでは powershell.exe を呼ばない） ──────────
 cmd_setup() {
   local distro="${WSL_DISTRO_NAME:-Ubuntu}"
-  # NAS の UNC が分かるときだけ、操作を「root で net use してからユーザーで boot」に変える
-  # （タスクは静的で、起動時に環境変数は読めない）。net use と、Windows のプログラムを呼ぶ boot は、
+  # 共有を張るスクリプト（REBOOTCTL_NAS_MAP_SCRIPT）と UNC の両方が分かるときだけ、操作を
+  # 「スクリプトを呼んでから root で netuse-boot（UNC に届くかを記録し、ユーザーに切り替えて boot）」の1つにする
+  # （タスクは静的で、起動時に環境変数は読めない）。共有を張るのと、Windows のプログラムを呼ぶ boot は、
   # 同じ wsl.exe の起動の中で走らせる必要がある（操作を分けると接続が届かない。ADR DOC-2611151248 §8）。
   # UNC は wsl.exe の引数でバックスラッシュが壊れないよう / 区切りで渡す（cmd_netuse が \ に戻す）
-  local netuse_note boot_arg
-  if [ -n "$NAS_UNC" ]; then
+  local netuse_note boot_arg plain_arg="-d $distro -- bash -lc \"\$HOME/bin/rebootctl boot --hold --once-per-boot\""
+  # 操作は sh -c "..." の中に入るので、シェルと PowerShell の両方で意味を持つ文字を含むパスは断る。
+  # スクリプトのパスは \ を / に直してから検査する（sh が \ を消すため）。許す文字を決めて、それ以外を断る
+  if [ -n "$NAS_UNC" ] && [ -n "$NAS_MAP_SCRIPT" ]; then
+    NAS_MAP_SCRIPT=${NAS_MAP_SCRIPT//\\//}
+    local unc_chk=${NAS_UNC//\\//}
+    case "$NAS_MAP_SCRIPT" in
+      *[!A-Za-z0-9._/:+@%,=~-]*)
+        printf 'rebootctl: REBOOTCTL_NAS_MAP_SCRIPT (%s) に使えない文字があります（英数字と . _ / : + @ %% , = ~ - だけ。空白・引用符・括弧は不可）\n' "$NAS_MAP_SCRIPT" >&2
+        return 2
+        ;;
+    esac
+    # UNC の \$ は、管理共有の末尾の $ だけを許す（sh -c の中で変数に読まれないため）
+    case "${unc_chk%\$}" in
+      *[!A-Za-z0-9._/-]*)
+        printf 'rebootctl: REBOOTCTL_NAS_UNC (%s) に使えない文字があります（英数字と . _ - だけ。末尾の $ は可。空白・& などは不可）\n' "$NAS_UNC" >&2
+        return 2
+        ;;
+    esac
+  fi
+  if [ -n "$NAS_UNC" ] && [ -n "$NAS_MAP_SCRIPT" ]; then
     local unc_fwd=${NAS_UNC//\\//}
-    netuse_note="# root で \`rebootctl netuse-boot\`（NAS の資格情報で net use を張り、同じ wsl.exe の中でユーザーに切り替えて boot を続ける）"
-    boot_arg="-d $distro -u root -- env HOME=$HOME $HOME/bin/rebootctl netuse-boot $unc_fwd $(id -un) --hold --once-per-boot"
+    netuse_note="# 共有を張るスクリプト ($NAS_MAP_SCRIPT) を先に呼び、同じ wsl.exe の中で \`rebootctl netuse-boot\`（UNC に届くかを記録し、ユーザーに切り替えて boot を続ける）"
+    boot_arg="-d $distro -u root -- env HOME=$HOME sh -c \"timeout 60 $WIN_PS_DIR/powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $NAS_MAP_SCRIPT </dev/null; exec $HOME/bin/rebootctl netuse-boot $unc_fwd $(id -un) --hold --once-per-boot\""
+  elif [ -n "$NAS_UNC" ]; then
+    netuse_note="# 注意: REBOOTCTL_NAS_MAP_SCRIPT が未設定なので、共有を張る操作を含めていない。このタスクの WSL からは NAS には届かない（起動時のログオンに NAS の資格情報が無いため）。共有を張るスクリプトのパスを \`REBOOTCTL_NAS_MAP_SCRIPT=C:/<場所>/<名前>.ps1\` で渡して表示し直すこと"
+    boot_arg=$plain_arg
+  elif [ -n "$NAS_MAP_SCRIPT" ]; then
+    netuse_note="# 注意: REBOOTCTL_NAS_UNC が未設定なので、共有を張る操作を含めていない。\`REBOOTCTL_NAS_UNC='\\\\<ホスト>\\<共有>'\` を足して表示し直すこと"
+    boot_arg=$plain_arg
   else
-    netuse_note="# REBOOTCTL_NAS_UNC が未設定なので、NAS の net use は含めていない。必要なら \`REBOOTCTL_NAS_UNC='\\\\<ホスト>\\<共有>' rebootctl setup\` で表示し直すこと"
-    boot_arg="-d $distro -- bash -lc \"\$HOME/bin/rebootctl boot --hold --once-per-boot\""
+    netuse_note="# NAS は使わない設定（REBOOTCTL_NAS_UNC と REBOOTCTL_NAS_MAP_SCRIPT が未設定）なので、共有を張る操作は含めていない"
+    boot_arg=$plain_arg
+  fi
+  local rename_note=""
+  if [ "$TASK_NAME" != dotfiles-reboot-recovery ]; then
+    rename_note="
+# 名前を既定 (dotfiles-reboot-recovery) から変えたとき: 既定の名前で登録済みなら、先に外すこと（残ると pause で止まらず、再起動で2つが走る）
+#   Unregister-ScheduledTask -TaskName 'dotfiles-reboot-recovery' -Confirm:\$false
+"
   fi
   cat <<EOF
 # ============================================================
@@ -423,8 +466,9 @@ Get-ItemProperty \$au | Select-Object AUOptions, NoAutoRebootWithLoggedOnUsers
 # 同時に2つは走らない（IgnoreNew）ので、繰り返しが効くのは WSL だけが落ちて wsl.exe が終わったあと
 # （次の繰り返しで WSL ごと起こし直す）。--once-per-boot で、同じ起動では2回目以降は何もしない。
 # S4U のログオンにはネットワーク資格情報が無い。この WSL から呼ぶ Windows のプログラムも同じログオンで動くので、
-# 何もしないと NAS の UNC パスには届かない。そこで root が /etc/nas-credentials の資格情報で net use を張り、
-# 同じ wsl.exe の中でユーザーに切り替えて boot を走らせる（ADR DOC-2611151248 §8）。起動後に「rebootctl status」の NAS の欄で確認すること。
+# 何もしないと NAS の UNC パスには届かない。そこで共有を張る Windows 側のスクリプトを先に呼び、
+# 同じ wsl.exe の中で netuse-boot（届くかの記録 → ユーザーへ切り替えて boot）を走らせる（ADR DOC-2611151248 §8・§9）。
+# 起動後に「rebootctl status」の NAS の欄で確認すること。
 $netuse_note
 \$user = "\$env:USERDOMAIN\\\$env:USERNAME"
 \$action = New-ScheduledTaskAction -Execute 'wsl.exe' \`
@@ -440,7 +484,7 @@ Register-ScheduledTask -TaskName '$TASK_NAME' -Action \$action -Trigger \$trigge
 
 # 確かめ
 Get-ScheduledTask -TaskName '$TASK_NAME' | Select-Object TaskName, State
-
+$rename_note
 # 手で走らせて試す（WSL は落ちません。boot は冪等）
 #   Start-ScheduledTask -TaskName '$TASK_NAME'
 # 外すとき
@@ -859,9 +903,19 @@ cmd_boot() {
   fi
 }
 
+require_task_name() {
+  [ -z "$TASK_NAME_INVALID" ] || {
+    printf 'rebootctl: 起動タスクの名前 (%s) に使えない文字があります（英数字と . _ - だけ。前後の空白は無視する）\n' "$TASK_NAME_INVALID" >&2
+    exit 2
+  }
+}
+
 main() {
   local cmd="${1:-}"
   [ "$#" -gt 0 ] && shift
+  case "$cmd" in
+    status | setup | pause | resume | watch) require_task_name ;;
+  esac
   case "$cmd" in
     status) cmd_status "$@" ;;
     setup) cmd_setup ;;
