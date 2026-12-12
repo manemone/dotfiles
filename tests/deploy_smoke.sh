@@ -2137,6 +2137,16 @@ scenario_muse_settings() {
   mkdir -p "$sbx/.config/muse"
   printf '%s\n' '{"schema_version":2,"tui":{"theme":"old","notice_shown":true},"mcpServers":{"a":{"token":"dummy"}},"mine":1}' >"$dst"
   chmod 640 "$dst"
+  # マシン固有の設定が無い状態で、既定が既存の値に勝つことを確かめる。
+  wait_for_next_second
+  out="$(run_deploy "$sbx" --force --only muse 2>&1)"
+  if grep -q '"theme": "dracula"' "$dst"; then
+    pass "muse: 既定は既存の値に勝つ"
+  else
+    fail "muse: 既定が適用されていない"
+    log "$out"
+  fi
+
   printf '%s\n' '{"tui":{"theme":"machine"},"mine":2}' >"$prefix/muse-settings.machine.json"
   before="$(cat "$dst")"
   wait_for_next_second

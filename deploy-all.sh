@@ -513,6 +513,13 @@ cmd_rollback() {
   log_info "Note: ~/.codex/AGENTS.md is a symlink, but to a generated file outside any"
   log_info "generation — rollback does not regenerate it. Run 'persona --regen' (or"
   log_info "re-run codex/deploy.sh) from the target generation if it also needs to go back."
+  # Grok's managed_config.toml and Muse's settings.json are real files too
+  # (ADR DOC-2612130308), so switching current leaves them as last deployed.
+  log_info "Note: rollback does not revert Grok's managed_config.toml (which may set"
+  log_info "permission_mode = \"always-approve\") or Muse's settings.json. To go back for Grok,"
+  log_info "re-run grok/deploy.sh from the target generation; if that generation has no"
+  log_info "grok/managed_config.toml, delete the file or override it in config.toml."
+  log_info "For Muse, edit settings.json by hand (re-running muse/deploy.sh only overlays)."
   return 0
 }
 

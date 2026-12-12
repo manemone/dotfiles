@@ -338,8 +338,9 @@ directory, and the `current` symlink). If `current` is in dev mode (pointing at 
 working tree), `generations/` / `.tmp/` / `current` are still cleaned up as usual;
 the working tree `current` points at is protected and never touched. The canonical
 prefix itself is only removed once empty, and it stays non-empty on any machine
-that has created `settings.machine.json` or `CLAUDE.machine.md` (see
-[claude/README.md](claude/README.md) §4): those files are machine-specific, not
+that has created `settings.machine.json`, `CLAUDE.machine.md` (see
+[claude/README.md](claude/README.md) §4) or `muse-settings.machine.json` (see
+[muse/README.md](muse/README.md)): those files are machine-specific, not
 distribution artifacts, so uninstall deliberately leaves them — and the prefix
 they live in — in place rather than deleting them.
 See each tool's deploy script for the full list of files it creates.
