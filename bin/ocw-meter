@@ -86,6 +86,17 @@ subcommands:
     conversation. The Claude quota views (report --quota-progress / --window /
     --month / --pr, dash) ignore the Codex samples.
 
+    Grok CLI (<grok home>/agent-host/sessions/*/usage.json) and Muse Code
+    (<data home>/muse/sessions/**/session.jsonl) are scanned the same way
+    when present: one `usage.message` per Grok turn x model, and per Muse
+    model call or automated review (provider `xai` / `meta`, source
+    `grok-cli` / `muse-cli`, cost_basis `subscription`). Only usage keys,
+    model, timestamps, cwd and ids are read. Their plan limits come from
+    `grok usage` / `muse usage`, fetched by a detached `refresh-cli-quota`
+    child that `snapshot-quota` and `report` / `dash` (not with
+    --no-ingest) start at most every OCW_METER_CLI_QUOTA_INTERVAL seconds.
+    The Claude and Codex quota views ignore these samples too.
+
     --since is a READ-ONLY filter: a run using it does NOT advance the
     persisted cursor, so nothing filtered out this way is ever lost —
     a later run without --since re-reads and captures it. Cost is
@@ -451,6 +462,20 @@ environment:
     Where `ingest` looks for Codex CLI rollout files
     (YYYY/MM/DD/rollout-*.jsonl). Missing directory = nothing to ingest.
 
+  OCW_METER_GROK_SESSIONS_DIR / OCW_METER_MUSE_SESSIONS_DIR
+    default: ${GROK_HOME:-$HOME/.grok}/agent-host/sessions and
+    ${XDG_DATA_HOME:-$HOME/.local/share}/muse/sessions
+    Where `ingest` looks for Grok / Muse session records. Missing
+    directory = nothing to ingest.
+
+  OCW_METER_GROK_BIN / OCW_METER_MUSE_BIN
+    default: grok / muse (looked up on PATH; not found = skipped)
+    The commands `refresh-cli-quota` runs as `<command> usage --json`.
+
+  OCW_METER_CLI_QUOTA / OCW_METER_CLI_QUOTA_INTERVAL
+    default: 1 / 1800 (seconds)
+    Set OCW_METER_CLI_QUOTA=0 to never fetch Grok / Muse plan limits.
+
   OCW_METER_PRICE_DIR
     default: <this script's directory>/prices
     Where `ingest` looks for price_table_version-tagged pricing JSON
@@ -534,7 +559,7 @@ case "$cmd" in
     usage
     exit 0
     ;;
-  event | bind-pr | validate | report | dash | ingest | snapshot-quota | prune-diagnostics | auto-ingest | refresh-balance)
+  event | bind-pr | validate | report | dash | ingest | snapshot-quota | prune-diagnostics | auto-ingest | refresh-balance | refresh-cli-quota)
     ;;
   *)
     usage >&2
@@ -647,6 +672,7 @@ import pathlib
 import re
 import select
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -711,7 +737,9 @@ _TRUE_STRINGS = frozenset({"true", "1", "yes"})
 _FALSE_STRINGS = frozenset({"false", "0", "no"})
 
 COMPLETENESS_ENUM = ("complete", "partial", "unknown")
-SOURCE_ENUM = ("ocw", "pr-review-loop", "transcript", "statusline", "codex-rollout", "unknown")
+SOURCE_ENUM = (
+    "ocw", "pr-review-loop", "transcript", "statusline", "codex-rollout", "grok-cli", "muse-cli", "unknown",
+)
 
 # Per-event-type required payload fields, plan §8.2/§8.3. Only the event
 # types this phase's prompt lists as in-scope get enforced; an
@@ -2809,8 +2837,8 @@ def pr_review_summary(pr_events, quota_contributions):
         if e.get("event_type") != "usage.message":
             continue
         if e.get("cost_basis") == "subscription":
-            # 数えるのは Claude の利用枠（Codex の定額の枠は別。ADR DOC-2611160723）
-            if not is_codex_event(e):
+            # 数えるのは Claude の利用枠（他の CLI の定額の枠は別。ADR DOC-2611160723）
+            if not is_other_cli_event(e):
                 capacity_message_count += 1
             continue
         cost = e.get("cost_estimate_usd")
@@ -4774,8 +4802,8 @@ def report_month_cash_and_capacity(valid_events, month):
     capacity_message_count = 0
     for e in usage_month:
         if e.get("cost_basis") == "subscription":
-            # 数えるのは Claude の利用枠（Codex の定額の枠は別。ADR DOC-2611160723）
-            if not is_codex_event(e):
+            # 数えるのは Claude の利用枠（他の CLI の定額の枠は別。ADR DOC-2611160723）
+            if not is_other_cli_event(e):
                 capacity_message_count += 1
             continue
         cost = e.get("cost_estimate_usd")
@@ -5118,6 +5146,7 @@ def auto_ingest_for_report(root, no_ingest):
         return {"status": "failed", "error": redact_text(f"{type(exc).__name__}: {exc}")}
     if not result["ok"]:
         return {"status": "failed", "error": result["error"]}
+    maybe_start_cli_quota_refresh()
     return {"status": "ran", "stats": result}
 
 
@@ -6777,6 +6806,12 @@ def gh_pr_for_branch(branch):
 
 # ── assembling usage.message events ─────────────────────────────────────
 
+def _usage_parser_version(source):
+    if source == CODEX_SOURCE:
+        return CODEX_PARSER_VERSION
+    return CLI_PARSER_VERSION if source in CLI_SOURCES else INGEST_PARSER_VERSION
+
+
 def build_usage_event(candidate, price_tables, today_str, role_map, binds, run_starts, pr_link_map, gh_cache, run_id_cache, repo_cache, session_attrs):
     usage = candidate["usage"] or {}
     input_tokens = usage.get("input_tokens")
@@ -6797,7 +6832,7 @@ def build_usage_event(candidate, price_tables, today_str, role_map, binds, run_s
     price_date_str = ts_dt.strftime("%Y-%m-%d") if ts_dt is not None else today_str
     price_table = select_price_table(price_tables, price_date_str)
     if candidate.get("subscription"):
-        # Codex（ChatGPT の定額の枠）: 定価換算はしない（Claude と同じ扱い）。
+        # Codex・Grok・Muse の定額の枠: 定価換算はしない（Claude と同じ扱い）。
         cost_estimate, price_version, price_effective, cost_basis, time_of_day_basis = None, None, None, "subscription", None
     else:
         cost_estimate, price_version, price_effective, cost_basis, time_of_day_basis = compute_cost(
@@ -6896,7 +6931,7 @@ def build_usage_event(candidate, price_tables, today_str, role_map, binds, run_s
         "ts": candidate["timestamp"] or iso_utc(datetime.now(timezone.utc)),
         "ts_local_offset": local_offset_str(),
         "source": candidate.get("source", "transcript"),
-        "parser_version": CODEX_PARSER_VERSION if candidate.get("source") == CODEX_SOURCE else INGEST_PARSER_VERSION,
+        "parser_version": _usage_parser_version(candidate.get("source")),
         "completeness": completeness,
         "run_id": run_id,
         # 孫5プロンプト §3: どの経路で解決したか(direct/session_id/未解決)
@@ -6943,7 +6978,7 @@ def build_usage_event(candidate, price_tables, today_str, role_map, binds, run_s
 
 # ── bulk write path (see PERFORMANCE NOTE at top of file) ──────────────
 
-def bulk_write_events(paths, events):
+def bulk_write_events(paths, events, keep_existing=frozenset()):
     """Writes many usage.message events efficiently: at most one read +
     atomic rewrite per calendar-day events file for this whole batch,
     instead of routing each event through `write_event` (which would
@@ -6951,7 +6986,9 @@ def bulk_write_events(paths, events):
     per duplicate — DOC-2608021229 §2.2 measured 59.4% of real assistant lines
     as duplicates). Holds the storage lock for the whole batch, matching
     plan §10.3's concurrent-writer requirement. Returns {"written": n,
-    "replaced": n}."""
+    "replaced": n}. `keep_existing` のキーは、保存済みの行があれば書き換えない
+    （Grok / Muse。fork が行を複製しても、先に記録した側の帰属を残す）。ただし
+    保存済みの行にモデル名が無く、新しい行にあるときは置き換える。"""
     by_day = {}
     for event in events:
         dt = parse_ts(event["ts"]) or datetime.now(timezone.utc)
@@ -6984,6 +7021,7 @@ def bulk_write_events(paths, events):
 
             existing_by_key = {}
             existing_agent_by_key = {}
+            existing_model_by_key = {}
             for idx, line in enumerate(existing_lines):
                 if not line.strip():
                     continue
@@ -6995,6 +7033,7 @@ def bulk_write_events(paths, events):
                 if key:
                     existing_by_key[key] = idx
                     existing_agent_by_key[key] = obj.get("agent_id")
+                    existing_model_by_key[key] = obj.get("model")
 
             new_seen_keys = []
             file_changed = False
@@ -7002,6 +7041,9 @@ def bulk_write_events(paths, events):
                 key = event["idempotency_key"]
                 new_line = json.dumps(event, ensure_ascii=False, sort_keys=True, allow_nan=False)
                 if key in existing_by_key:
+                    if key in keep_existing and (existing_model_by_key.get(key) is not None or event.get("model") is None):
+                        counts["replaced"] += 1
+                        continue
                     if event.get("agent_id") is not None and existing_agent_by_key.get(key) is None:
                         # A sub-agent transcript's copy of a parent
                         # message must not overwrite the stored main row.
@@ -7261,22 +7303,322 @@ def build_codex_quota_event(q, run_id_cache, repo_cache):
     }
 
 
+# ── ingest: Grok / Muse -> usage.message ───────────────────────────────
+#
+# ADR DOC-2612130314（grok-muse-ingest）を参照。どちらも定額の枠
+# （`cost_basis: subscription`）。読むのは使用量のキー・モデル名・時刻・
+# 作業ディレクトリだけで、会話本文とアカウントの情報は読み出さない。
+
+GROK_PROVIDER = "xai"
+GROK_SOURCE = "grok-cli"
+MUSE_PROVIDER = "meta"
+MUSE_SOURCE = "muse-cli"
+CLI_PARSER_VERSION = 1
+CLI_PROVIDERS = (GROK_PROVIDER, MUSE_PROVIDER)
+CLI_SOURCES = (GROK_SOURCE, MUSE_SOURCE)
+
+
+def grok_sessions_dir():
+    env = os.environ.get("OCW_METER_GROK_SESSIONS_DIR")
+    if env:
+        return pathlib.Path(env)
+    grok_home = os.environ.get("GROK_HOME")
+    if not grok_home:
+        home = os.environ.get("HOME")
+        grok_home = os.path.join(home, ".grok") if home else None
+    return pathlib.Path(grok_home) / "agent-host" / "sessions" if grok_home else None
+
+
+def muse_sessions_dir():
+    env = os.environ.get("OCW_METER_MUSE_SESSIONS_DIR")
+    if env:
+        return pathlib.Path(env)
+    data_home = os.environ.get("XDG_DATA_HOME")
+    if not data_home:
+        home = os.environ.get("HOME")
+        data_home = os.path.join(home, ".local", "share") if home else None
+    return pathlib.Path(data_home) / "muse" / "sessions" if data_home else None
+
+
+def _cli_candidate(message_id, source, provider, model, timestamp, tokens, reasoning, session_id, cwd, agent_id, effort=None):
+    """`tokens` は (入力の全量, キャッシュ読み, キャッシュ書き, 出力)。入力の全量が
+    キャッシュ分を含むので、Claude と同じ意味（含まない）にして持つ。"""
+    total_input, cached, written, output = tokens
+    return {
+        "message_id": message_id, "timestamp": timestamp, "provider": provider,
+        "source": source, "model": model, "subscription": True,
+        "usage": {
+            "input_tokens": max(total_input - cached - written, 0),
+            "cache_read_input_tokens": cached,
+            "cache_creation_input_tokens": written,
+            "output_tokens": output,
+        },
+        "reasoning_tokens": reasoning,
+        "session_id": session_id, "git_branch": None, "cwd": cwd,
+        "is_sidechain": agent_id is not None, "agent_id": agent_id,
+        "effort": effort, "stop_reason": None,
+    }
+
+
+def grok_session_candidates(usage, meta):
+    """1つの `usage.json` -> [(指紋, candidate), ...]。1ターン × 1モデル = 1件。
+    サブエージェントの行は `turnId` が `usage:<サブのID>:…`（2区切りの
+    `usage:<親の turnId>` は親のターン自身の分で、元の行は 0 トークン）。"""
+    turns = usage.get("turns")
+    if not isinstance(turns, list):
+        return []
+    session_id = usage.get("sessionId") if isinstance(usage.get("sessionId"), str) else None
+    paths = meta.get("workspacePaths") if isinstance(meta, dict) else None
+    cwd = paths[0] if isinstance(paths, list) and paths and isinstance(paths[0], str) else None
+    out = []
+    for turn in turns:
+        if not isinstance(turn, dict):
+            continue
+        turn_id, ended, models = turn.get("turnId"), turn.get("endedAt"), turn.get("modelUsage")
+        if not isinstance(turn_id, str) or not turn_id or not isinstance(models, dict):
+            continue
+        parts = turn_id.split(":")
+        agent_id = parts[1] if parts[0] == "usage" and len(parts) > 2 else None
+        for model, used in models.items():
+            if not isinstance(used, dict):
+                continue
+            tokens = tuple(_codex_int(used.get(k)) or 0 for k in ("inputTokens", "cachedReadTokens", "cacheCreationTokens", "outputTokens"))
+            if not any(tokens):
+                continue
+            candidate = _cli_candidate(
+                f"grok:{turn_id}:{model}", GROK_SOURCE, GROK_PROVIDER, model, ended,
+                tokens, _codex_int(used.get("reasoningTokens")), session_id, cwd, agent_id,
+            )
+            out.append(((ended, model, *tokens), candidate))
+    return out
+
+
+def muse_file_identity(relative_parts, child_ids):
+    """`YYYY/MM/DD/<ID>[/subagent/<子>...]/session.jsonl` -> (親のID, 子のID)。
+    子の審査だけのファイルは親と同じ階層の `<子のID>/session.jsonl` に出る。"""
+    if "subagent" in relative_parts:
+        return relative_parts[3], relative_parts[-2]
+    own = relative_parts[-2]
+    if own in child_ids:
+        return child_ids[own], own
+    return own, None
+
+
+_MUSE_LINE_MARKERS = (b'"goal_usage_attribution"', b'"model_completed"', b'"automated_review_completed"', b'"runtime.session.route_facts"')
+
+
+def _muse_timestamp(obj):
+    micros = obj.get("recorded_at")
+    if not isinstance(micros, (int, float)) or isinstance(micros, bool):
+        return None
+    try:
+        return iso_utc(datetime.fromtimestamp(micros / 1_000_000, timezone.utc))
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+def muse_process_line(state, obj, session_id, agent_id, cwd):
+    """1行を `state`（ファイルごとにカーソルへ保存）へ畳み込み、書く candidate が
+    あれば返す。数えるのは `usage_family: provider` の行と審査の行だけ。
+    `model_completed` は対になる `provider` 行の直後に同じ数字で出るので、使用量
+    としては数えず、その行のモデル名と `cache_write_tokens` を補った candidate を
+    同じキーでもう一度返す（次の取り込みで届いた場合は保存済みの行を置き換える）。"""
+    payload = obj.get("payload")
+    if not isinstance(payload, dict):
+        return None
+    if obj.get("payload_type") == "runtime.session.route_facts":
+        record = payload.get("record")
+        if isinstance(record, dict) and isinstance(record.get("cwd"), str):
+            state["cwd"] = record["cwd"]
+        return None
+    event = payload.get("event")
+    if not isinstance(event, dict):
+        return None
+    kind = event.get("kind")
+
+    def numbers(source, keys):
+        source = source if isinstance(source, dict) else {}
+        return [_codex_int(source.get(k)) or 0 for k in keys]
+
+    def build(message_id, model, tokens, reasoning, child, effort=None):
+        return _cli_candidate(
+            message_id, MUSE_SOURCE, MUSE_PROVIDER, model, _muse_timestamp(obj),
+            tokens, reasoning, session_id, state["cwd"] or cwd, child, effort,
+        )
+
+    keys = ("input_tokens", "output_tokens", "cached_tokens", "reasoning_tokens")
+    if kind == "model_completed":
+        usage, pending = event.get("usage"), state.get("pending")
+        if not pending or numbers(usage, keys) != pending[0]:
+            return None
+        state["pending"] = None
+        candidate = pending[1]
+        tokens = candidate["usage"]
+        written = numbers(usage, ("cache_write_tokens",))[0]
+        if written <= tokens["input_tokens"]:  # 書き込みが入力に含まれない形なら引かない
+            tokens["input_tokens"] -= written
+        tokens["cache_creation_input_tokens"] = written
+        if isinstance(event.get("model"), str):
+            candidate["model"] = event["model"]
+        return candidate
+    if kind == "automated_review_completed":
+        review_id, usage = event.get("review_id"), event.get("usage")
+        if not isinstance(review_id, str) or not review_id or not isinstance(usage, dict):
+            return None
+        input_total, cached, output, reasoning = numbers(usage, ("input_tokens", "cached_input_tokens", "output_tokens", "reasoning_tokens"))
+        if not input_total and not output:
+            return None
+        model = event.get("model") if isinstance(event.get("model"), dict) else {}
+        return build(
+            f"muse:review:{review_id}", model.get("model_id"), (input_total, cached, 0, output),
+            reasoning, agent_id or "automated_review", model.get("reasoning_effort"),
+        )
+    if kind != "goal_usage_attribution":
+        return None
+    record = event.get("record")
+    if not isinstance(record, dict) or record.get("usage_family") != "provider":
+        return None
+    usage_id, quantity = record.get("usage_id"), record.get("quantity")
+    if not isinstance(usage_id, str) or not usage_id or not isinstance(quantity, dict):
+        return None
+    counts = numbers(quantity, keys)
+    input_total, output, cached, reasoning = counts
+    if not input_total and not output:
+        return None
+    owner = record.get("owner")
+    owner_type = owner.get("owner_type") if isinstance(owner, dict) else None
+    child = agent_id
+    if child is None and owner_type != "main_root":
+        child = "reminder" if owner_type == "reminder_child" else str(owner_type or "subagent")
+    candidate = build(f"muse:{usage_id}", None, (input_total, cached, 0, output), reasoning, child)
+    if owner_type != "reminder_child":  # reminder には model_completed が無い
+        state["pending"] = [counts, candidate]
+    return candidate
+
+
+def scan_grok_usage(paths, since_dt, cursor_files, new_cursor_files):
+    """変わった `usage.json` の candidate を返す。`usage.json` は書き直される
+    1つの JSON なので、追記を前提にしたカーソルでなく inode・大きさ・更新時刻で
+    変化を見る。fork で行が複製されても数えないように、指紋（終了時刻・モデル・
+    トークン数）は全ファイルから作り、作成が古いセッションの行を残す。
+    -> (candidates, 見たファイル数, 変わったファイル数, 隔離した件数)"""
+    root = grok_sessions_dir()
+    files = sorted(root.glob("*/usage.json")) if root is not None and root.is_dir() else []
+    sessions, changed, quarantined = [], set(), 0
+    for file_path in files:
+        key = str(file_path)
+        try:
+            st = os.stat(file_path)
+            raw = file_path.read_bytes()
+        except OSError:
+            continue
+        stamp = {"inode": st.st_ino, "size": st.st_size, "mtime": st.st_mtime}
+        try:
+            usage = json.loads(raw.decode("utf-8"))
+            if not isinstance(usage, dict):
+                raise ValueError("not an object")
+        except (UnicodeDecodeError, ValueError):
+            quarantine_this_run(paths, since_dt, file_path, "malformed Grok usage.json", len(raw))
+            quarantined += 1
+            continue
+        meta = load_json_object(file_path.parent / "meta.json")
+        created = meta.get("createdAtMs")
+        created = created if isinstance(created, (int, float)) else float("inf")
+        if cursor_files.get(key) != stamp:
+            changed.add(key)
+            new_cursor_files[key] = stamp
+        sessions.append((created, key, grok_session_candidates(usage, meta)))
+
+    owners, out = {}, {}
+    for _created, key, rows in sorted(sessions, key=lambda s: (s[0], s[1])):
+        for fingerprint, candidate in rows:
+            if owners.setdefault(fingerprint, key) != key or key not in changed:
+                continue
+            out.setdefault(candidate["message_id"], candidate)
+    return list(out.values()), len(files), len(changed), quarantined
+
+
+def load_json_object(path):
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def scan_muse_sessions(paths, since_dt, cursor_files, new_cursor_files):
+    """`session.jsonl` を増分で読み、使用量に関係する種類の行だけを JSON として
+    解釈する。サブエージェントのファイルには作業ディレクトリが無いので、
+    置き場所から親をたどる（親を先に読む）。
+    -> (candidates, 見たファイル数, 新しい行のあるファイル数, 隔離した件数)"""
+    root = muse_sessions_dir()
+    if root is None or not root.is_dir():
+        return [], 0, 0, 0
+    files = sorted(root.rglob("session.jsonl"))
+    child_ids = {p.name: p.relative_to(root).parts[3] for p in root.rglob("subagent/*") if p.is_dir()}
+    identities = {p: muse_file_identity(p.relative_to(root).parts, child_ids) for p in files if len(p.relative_to(root).parts) >= 5}
+    out, cwds, with_new, quarantined = {}, {}, 0, 0
+    for file_path in sorted(identities, key=lambda p: (identities[p][1] is not None, str(p))):
+        session_id, agent_id = identities[file_path]
+        key = str(file_path)
+        prev_entry = cursor_files.get(key)
+        result = read_new_lines(file_path, prev_entry)
+        if result is None:
+            continue
+        saved = prev_entry.get("muse") if isinstance(prev_entry, dict) else None
+        state = {"cwd": None, "pending": None}
+        if result["start_offset"] != 0 and isinstance(saved, dict):
+            state.update(saved)
+        if result["lines"]:
+            with_new += 1
+        for raw_line in result["lines"]:
+            if not any(marker in raw_line for marker in _MUSE_LINE_MARKERS):
+                continue
+            try:
+                obj = json.loads(raw_line.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                quarantine_this_run(paths, since_dt, file_path, "malformed Muse session line", len(raw_line))
+                quarantined += 1
+                continue
+            if not isinstance(obj, dict):
+                continue
+            candidate = muse_process_line(state, obj, session_id, agent_id, cwds.get(session_id))
+            if candidate is not None:
+                existing = out.get(candidate["message_id"])
+                if existing is None or (existing["model"] is None and candidate["model"] is not None):
+                    out[candidate["message_id"]] = candidate
+        if agent_id is None and state["cwd"]:
+            cwds[session_id] = state["cwd"]
+        new_cursor_files[key] = {
+            "inode": result["stat"]["inode"], "size": result["stat"]["size"],
+            "mtime": result["stat"]["mtime"], "offset": result["new_offset"], "muse": state,
+        }
+    return list(out.values()), len(identities), with_new, quarantined
+
+
 def is_codex_event(event):
     return event.get("provider") == CODEX_PROVIDER_DEFAULT or event.get("source") == CODEX_SOURCE
 
 
+def is_other_cli_event(event):
+    """Claude 以外の CLI（Codex・Grok・Muse）の定額の枠に属する行か。"""
+    return is_codex_event(event) or event.get("provider") in CLI_PROVIDERS or event.get("source") in CLI_SOURCES
+
+
 def is_claude_quota_sample(event):
     """利用枠の集計・表示が見る `quota.sample` は Claude 側（statusLine）の
-    ものだけ。Codex の rollout 由来（provider `openai`）は別の枠なので混ぜない。
+    ものだけ。Codex・Grok・Muse の行は別の枠なので混ぜない。
     provider が null の古いサンプルは今までどおり Claude 側として数える。"""
-    return event.get("event_type") == "quota.sample" and not is_codex_event(event)
+    return event.get("event_type") == "quota.sample" and not is_other_cli_event(event)
 
 
 def is_quota_sample_of(event, provider):
-    """`provider` ("anthropic" / "openai") 側の `quota.sample` か。Claude 側は
-    is_claude_quota_sample (Codex 由来を除く)、Codex 側は Codex 由来だけ。"""
+    """`provider` ("anthropic" / "openai" / "xai" / "meta") 側の `quota.sample` か。
+    Claude 側は is_claude_quota_sample (他の CLI を除く)、他はその CLI の行だけ。"""
     if provider == CODEX_PROVIDER_DEFAULT:
         return event.get("event_type") == "quota.sample" and is_codex_event(event)
+    if provider in CLI_PROVIDERS:
+        return event.get("event_type") == "quota.sample" and event.get("provider") == provider
     return is_claude_quota_sample(event)
 
 
@@ -7448,6 +7790,15 @@ def perform_ingest(root, since_dt=None):
             "codex": state,
         }
 
+    grok_usage, grok_files, grok_changed, grok_quarantined = scan_grok_usage(paths, since_dt, cursor_files, new_cursor_files)
+    muse_usage, muse_files, muse_changed, muse_quarantined = scan_muse_sessions(paths, since_dt, cursor_files, new_cursor_files)
+    quarantined_count += grok_quarantined + muse_quarantined
+    if since_dt is not None:
+        grok_usage, muse_usage = [
+            [c for c in found if (parse_ts(c["timestamp"]) or since_dt) >= since_dt] for found in (grok_usage, muse_usage)
+        ]
+    cli_usage = [*grok_usage, *muse_usage]
+
     role_map = resolve_herdr_role_map()
     binds, run_starts, session_attrs = load_local_pr_binds_and_run_starts(paths)
     price_tables = load_price_tables(price_table_dir())
@@ -7463,11 +7814,12 @@ def perform_ingest(root, since_dt=None):
 
     events = [
         build_usage_event(candidate, price_tables, today_str, role_map, binds, run_starts, pr_link_map, gh_cache, run_id_cache, repo_cache, session_attrs)
-        for candidate in [*candidates.values(), *codex_usage.values()]
+        for candidate in [*candidates.values(), *codex_usage.values(), *cli_usage]
     ]
     events.extend(build_codex_quota_event(q, run_id_cache, repo_cache) for q in codex_quota.values())
 
-    write_counts = bulk_write_events(paths, events) if events else {"written": 0, "replaced": 0}
+    cli_keys = frozenset(f"msg:{c['message_id']}" for c in cli_usage)
+    write_counts = bulk_write_events(paths, events, cli_keys) if events else {"written": 0, "replaced": 0}
 
     # pr-link discoveries are always persisted (see load_session_pr_links)
     # — unlike the cursor below, this is never gated on --since, since
@@ -7523,6 +7875,12 @@ def perform_ingest(root, since_dt=None):
         "codex_files_with_new_data": codex_files_with_new_data,
         "codex_usage_messages": len(codex_usage),
         "codex_quota_samples": len(codex_quota),
+        "grok_files_scanned": grok_files,
+        "grok_files_with_new_data": grok_changed,
+        "grok_usage_messages": len(grok_usage),
+        "muse_files_scanned": muse_files,
+        "muse_files_with_new_data": muse_changed,
+        "muse_usage_messages": len(muse_usage),
         "written": write_counts["written"],
         "replaced": write_counts["replaced"],
         "quarantined": quarantined_count,
@@ -7556,6 +7914,11 @@ def cmd_ingest(args):
         print(f"codex rollout files with new data:   {result['codex_files_with_new_data']}")
         print(f"codex usage.message in this run:     {result['codex_usage_messages']}")
         print(f"codex quota.sample in this run:      {result['codex_quota_samples']}")
+    for name in ("grok", "muse"):
+        if result[f"{name}_files_scanned"]:
+            print(f"{name} session files scanned:          {result[f'{name}_files_scanned']}")
+            print(f"{name} session files with new data:    {result[f'{name}_files_with_new_data']}")
+            print(f"{name} usage.message in this run:      {result[f'{name}_usage_messages']}")
     if not result["since_used"]:
         print(f"transcript lines quarantined:         {result['quarantined']}")
     else:
@@ -9069,6 +9432,8 @@ def cmd_snapshot_quota(args):
     # alter the display line or the exit code.
     with contextlib.suppress(Exception):
         maybe_start_auto_ingest()
+    with contextlib.suppress(Exception):
+        maybe_start_cli_quota_refresh()
 
     # Stage 5 (own guard, after stage 4 so the "attempt just made" state is
     # visible): append a short warning only when the automatic ingest is
@@ -9079,6 +9444,197 @@ def cmd_snapshot_quota(args):
             display = f"{display} {warning}" if display else warning
 
     print(display)
+    return 0
+
+
+# ── Grok / Muse の利用枠（切り離した子プロセス refresh-cli-quota） ─────
+#
+# `grok usage --json` / `muse usage --json` は通信して数秒かかり、過去の値は
+# 取れないので、DeepSeek の残高と同じく切り離した子プロセスが間隔を空けて
+# 取り、`quota.sample` に書く。起動するのは snapshot-quota と report / dash。
+# 失敗は取り込み（auto-ingest）の失敗の警告に数えない。
+
+CLI_QUOTA_STATE_FILENAME = "cli-quota.json"
+CLI_QUOTA_LOCK_FILENAME = "cli-quota.lock"
+DEFAULT_CLI_QUOTA_INTERVAL_SECONDS = 30 * 60.0
+CLI_QUOTA_TIMEOUT_SECONDS = 30.0
+
+
+def cli_quota_enabled():
+    return os.environ.get("OCW_METER_CLI_QUOTA", "1").strip().lower() not in _FALSE_STRINGS
+
+
+def cli_quota_interval_seconds():
+    raw = os.environ.get("OCW_METER_CLI_QUOTA_INTERVAL")
+    try:
+        value = float(raw) if raw else DEFAULT_CLI_QUOTA_INTERVAL_SECONDS
+    except ValueError:
+        return DEFAULT_CLI_QUOTA_INTERVAL_SECONDS
+    return value if value >= 0 else DEFAULT_CLI_QUOTA_INTERVAL_SECONDS
+
+
+def cli_quota_commands():
+    """[(provider, コマンドと引数, 足す環境変数)]。コマンドが無い CLI は含めない。
+    どちらも自動更新と対話のログインを止めて呼ぶ。"""
+    out = []
+    for provider, env_name, default, extra in (
+        (GROK_PROVIDER, "OCW_METER_GROK_BIN", "grok", {"GROK_DISABLE_AUTOUPDATER": "1"}),
+        (MUSE_PROVIDER, "OCW_METER_MUSE_BIN", "muse", {"MUSE_NO_AUTO_UPDATE": "1", "MUSE_LOGIN": "0"}),
+    ):
+        found = shutil.which(os.environ.get(env_name) or default)
+        if found:
+            out.append((provider, [os.path.abspath(found), "usage", "--json"], extra))
+    return out
+
+
+def run_cli_quota_command(argv, extra_env, cwd):
+    """標準出力の JSON を返す。失敗・時間切れ・JSON でないときは None。
+    起動用のスクリプトが子を作っても待たされないよう、出力はファイルで受け、
+    時間切れはプロセスグループごと止める。"""
+    try:
+        with tempfile.TemporaryFile() as out:
+            proc = subprocess.Popen(
+                argv, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.DEVNULL,
+                cwd=str(cwd), env={**os.environ, **extra_env}, start_new_session=True, close_fds=True,
+            )
+            try:
+                code = proc.wait(timeout=CLI_QUOTA_TIMEOUT_SECONDS)
+            except subprocess.TimeoutExpired:
+                with contextlib.suppress(OSError):
+                    os.killpg(proc.pid, signal.SIGKILL)
+                proc.wait()
+                return None
+            if code != 0:
+                return None
+            out.seek(0)
+            data = json.loads(out.read().decode("utf-8"))
+    except Exception:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _quota_number(value):
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0 else None
+
+
+def _epoch_from_ms(value):
+    value = _quota_number(value)
+    return int(value // 1000) if value else None
+
+
+def grok_quota_fields(data):
+    """`grok usage --json` -> quota.sample の値。値が無い・一部失敗は None
+    （0% を作らない）。"""
+    if data.get("status") != "ok" or data.get("partialFailure") or data.get("period") != "weekly":
+        return None
+    used = _quota_number(data.get("usedPercent"))
+    resets = parse_ts(data.get("resetsAt"))
+    if used is None or resets is None:
+        return None
+    fields = {"seven_day_used_pct": used, "seven_day_resets_at": int(resets.timestamp())}
+    payg = data.get("payAsYouGo")
+    cents = _quota_number(payg.get("usedCents")) if isinstance(payg, dict) else None
+    if cents is not None:
+        fields["payg_used_cents"] = cents
+    return fields
+
+
+def muse_quota_fields(data):
+    """`muse usage --json` -> quota.sample の値。`window` の長さは出力に無いので
+    5時間の枠とは呼ばず、`window_*` に入れる。"""
+    allowance = data.get("allowance")
+    weekly = allowance.get("weekly") if isinstance(allowance, dict) else None
+    if not isinstance(weekly, dict):
+        return None
+    used, resets = _quota_number(weekly.get("usedPercent")), _epoch_from_ms(weekly.get("resetsAtMs"))
+    if used is None or resets is None:
+        return None
+    fields = {"seven_day_used_pct": used, "seven_day_resets_at": resets}
+    window = allowance.get("window")
+    if isinstance(window, dict):
+        window_used, window_resets = _quota_number(window.get("usedPercent")), _epoch_from_ms(window.get("resetsAtMs"))
+        if window_used is not None and window_resets is not None:
+            fields.update(window_used_pct=window_used, window_resets_at=window_resets)
+    return fields
+
+
+def build_cli_quota_event(provider, fields, now):
+    source = GROK_SOURCE if provider == GROK_PROVIDER else MUSE_SOURCE
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "event_id": str(uuid.uuid4()),
+        "idempotency_key": f"cliq:{provider}:{iso_utc(now)}",
+        "event_type": "quota.sample",
+        "ts": iso_utc(now),
+        "ts_local_offset": local_offset_str(),
+        "source": source,
+        "parser_version": CLI_PARSER_VERSION,
+        "completeness": "complete",
+        "run_id": None, "repo": None, "worktree": None, "branch": None, "head_sha": None,
+        "workspace_id": None, "pane_id": None, "role": "unknown", "session_id": None,
+        "provider": provider,
+        "model": None, "phase": None, "round": None, "pr_number": None, "pr_url": None,
+        "plan_source": source,
+        **fields,
+    }
+
+
+def maybe_start_cli_quota_refresh():
+    """有効で、CLI がどちらかあり、間隔が過ぎていれば切り離した子を起動する
+    （待たない）。起動したら True。"""
+    try:
+        if not cli_quota_enabled() or not cli_quota_commands():
+            return False
+        root = storage_root()
+        if not root:
+            return False
+        paths = Paths(root)
+        if not paths.state_dir.is_dir():
+            return False
+        now = datetime.now(timezone.utc)
+        state = load_json_state_file(paths, CLI_QUOTA_STATE_FILENAME)
+        last = parse_ts(state.get("last_attempt_at")) if isinstance(state, dict) else None
+        if last is not None and 0 <= (now - last).total_seconds() < cli_quota_interval_seconds():
+            return False
+        me = os.environ.get("OCW_METER_SELF")
+        if not me or not os.access(me, os.X_OK) or in_git_worktree(root):
+            return False
+        # 起動の前に試行時刻を書く（同時の呼び出しで子が増えないように）。
+        save_json_state_file(paths, CLI_QUOTA_STATE_FILENAME, {"version": 1, "last_attempt_at": iso_utc(now)})
+        subprocess.Popen(
+            [me, "refresh-cli-quota"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True, close_fds=True,
+        )
+        return True
+    except Exception:
+        return False
+
+
+def cmd_refresh_cli_quota(args):
+    """内部用: 切り離して起動される子プロセス。片方が失敗しても、もう片方は
+    記録する。待っている相手がいないので常に exit 0。"""
+    try:
+        if not cli_quota_enabled():
+            return 0
+        root = storage_root()
+        if not root or in_git_worktree(root):
+            return 0
+        paths = ensure_storage(root)
+        with acquire_lock(paths.state_dir / CLI_QUOTA_LOCK_FILENAME, timeout=0) as acquired:
+            if not acquired:
+                return 0
+            events = []
+            for provider, argv, extra_env in cli_quota_commands():
+                data = run_cli_quota_command(argv, extra_env, paths.state_dir)
+                parse = grok_quota_fields if provider == GROK_PROVIDER else muse_quota_fields
+                fields = parse(data) if data is not None else None
+                if fields is not None:
+                    events.append(build_cli_quota_event(provider, fields, datetime.now(timezone.utc)))
+            if events:
+                bulk_write_events(paths, events)
+    except Exception:
+        pass
     return 0
 
 
@@ -9606,6 +10162,12 @@ def main():
     if cmd == "refresh-balance":
         try:
             return cmd_refresh_balance(rest)
+        except Exception:
+            return 0  # detached child: nobody is listening, never fail loud
+
+    if cmd == "refresh-cli-quota":
+        try:
+            return cmd_refresh_cli_quota(rest)
         except Exception:
             return 0  # detached child: nobody is listening, never fail loud
 

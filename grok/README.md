@@ -68,7 +68,7 @@ herdr integration install grok
 
 ## 4. 対象外
 
-- `ocw-meter` は Grok の使用量を記録しない。会話ごとの値は `grok usage <session-id>` で見る
+- `ocw-meter` は Grok の使用量と利用枠を `ingest` で記録する（ADR DOC-2612130314）。このディレクトリの設定は要らない
 - `claude/settings.json` の `statusLine`（`ocw-meter snapshot-quota`）を Grok は読まない
 - `session-state.sh` は Grok の会話の状態も記録するが、`herdr-resume` は Claude のペインの
   会話しか読まないので、再起動後に Grok の会話は再開されない
