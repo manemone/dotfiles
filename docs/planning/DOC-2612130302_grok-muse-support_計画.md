@@ -20,7 +20,7 @@ Grok CLI（`grok`）と Muse Code（`muse`）を Claude Code / Codex と並べ�
 | 孫 | ブランチ | 内容 | 状況 |
 |---|---|---|---|
 | 1 | `gm-01-ingest` | Grok と Muse の会話の使用量を `ingest` で `usage.message` に取り込み、利用枠を裏で取得して `quota.sample` に書く。Claude・Codex の枠の集計には混ぜない | ✅ PR #271 マージ済 |
-| 2 | `gm-02-display` | `report --quota-progress --provider` と `dash` に Grok と Muse の利用枠を出す（記録が無いマシンでは今と同じ見た目） | 🔄 実装中 |
+| 2 | `gm-02-display` | `report --quota-progress --provider` と `dash` に Grok と Muse の利用枠を出す（記録が無いマシンでは今と同じ見た目） | ✅ PR #272 マージ済 |
 | 3 | `gm-03-settings` | Grok と Muse の既定の設定とマシン固有の設定を配る仕組み（`grok/` の拡張と `muse/` の新設）と ADR | ✅ PR #270 マージ済 |
 
 依存:
@@ -326,6 +326,10 @@ Grok と Muse の設定は各マシンで手で作っていて、dotfiles から
   symlink 1本で足せる置き場も無いので作っていない
 - 2026-12-13: 孫1（PR #271）をマージし、`bin/tests` の全件と lint を傘ブランチで確認。fork で使用量の行が複製されるかは
   実物で確かめられず、複製される前提の扱いにした（ADR DOC-2612130314）。孫2 を spawn
+- 2026-12-13: 孫2（PR #272）をマージし、lint と `bin/tests` の全件を傘ブランチで確認。1回目は
+  `test_used_pct_decrease_within_same_window_is_flagged_partial` だけが失敗し、単独の15回と全件の2回目は成功した。前回の記録より
+  時計が戻ると `snapshot-quota` は間引きとみなして何も出さず、同じ失敗になることを再現した（WSL の時計の補正が疑わしい）。
+  このテストと判定は以前からあり、この傘では変えていない。全孫がそろったので最終 PR へ進む
 
 ## 最終 PR で人間に確認すること
 
