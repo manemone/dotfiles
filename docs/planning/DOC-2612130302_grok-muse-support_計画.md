@@ -62,8 +62,11 @@ Grok と Muse の設定は各マシンで手で作っていて、dotfiles から
 相談の AI が提案し、人間が個別には答えていない点は、司令官が設計0・設計3 で決めた（定額の枠として扱う・従量課金の
 使用額も記録する・枠は裏で間隔を空けて取る）。
 
-**人間がまだ決めていないこと:** どの項目を既定にし、どれをマシン固有にするか。特に Grok の `permission_mode` は
-操作の承認を省くかどうかに関わる。設計3 の仮の線引きでは**共通の既定に入れない**（安全側）。最終 PR で人間に確認する。
+既定に入れる項目は、司令官の仮決めを見せたうえで人間が 2026-12-13 に決めた（設計3 の表）:
+
+- Grok の `permission_mode` は、今の値 `always-approve` を全マシンの既定にする
+- Grok の既定のモデルは Auto にする。推論の強さは既定に入れない
+- Grok の状態行と Muse のテーマ（`dracula`）は、司令官の案のとおり既定にする
 
 ## 背景3: 既存の仕組み（master `4316425` 時点）
 
@@ -99,7 +102,8 @@ Grok と Muse の設定は各マシンで手で作っていて、dotfiles から
   `usage.json` は無い。`usage:<親の turnId>` の形の行もある（何の分かは未確認。対になる元のターンは 0 トークンで
   `modelUsage` が無い）
 - `modelUsage` の無い 0 トークンの行がある（`failed:` で始まる行を含む）。`turnNumber` は重複しうるのでキーに使えない
-- モデル名は `grok-4.7`・`composer-2.5` のほか、新しいセッションでは `default` としか出ない
+- モデル名は `grok-4.7`・`composer-2.5` のほか、新しいセッションでは `default` としか出ない。`default` は画面に Auto と出る
+  自動選択のモデルの ID で、実際にどのモデルが動いたかは分からない
 - 付属文書（`~/.grok/docs/user-guide/17-sessions.md`）によると、セッション合計は resume・fork で引き継いだ履歴を含む。
   `costUsdTicks` の記載もあるが、実物の `usage.json` には無かった
 
@@ -290,15 +294,15 @@ Grok と Muse の設定は各マシンで手で作っていて、dotfiles から
 - `~/.claude/CLAUDE.md` と `CLAUDE.machine.md` が Muse に届くかを確かめて README に書く。`CLAUDE.machine.md` が届かず、symlink 1本で
   届く置き場があるなら Grok と同じく symlink する。それ以上の仕組みが要るなら作らず、分かったことだけを PR に書く
 
-### 既定とマシン固有の線引き（司令官の仮決め。最終 PR で人間に確認する）
+### 既定とマシン固有の線引き（人間が決めた。背景2）
 
 | 項目 | 扱い | 理由 |
 |---|---|---|
+| Grok `ui.permission_mode = "always-approve"` | 既定 | 人間の判断。承認を省く設定なので、README にその旨と、`config.toml` でマシンごとに変える方法を書く |
+| Grok `models.default = "default"` | 既定 | 人間の判断で Auto にする。**画面に Auto と出るモデルの ID は `default`**（`grok models` の一覧に `auto` という ID は無い） |
 | Grok `ui.status_line`（`grok/README.md` §3.2 の内容） | 既定 | README が全マシンで手作業を勧めている内容 |
-| Grok `models.default_reasoning_effort = "high"` | 既定 | 今の設定。マシンに依存しない |
-| Muse `tui.theme = "dracula"` | 既定 | 今の設定。マシンに依存しない |
-| Grok `ui.permission_mode` | 既定に入れない。マシンごとに `config.toml` | 承認を省く設定を全マシンへ広げるかは人間が決める |
-| Grok `models.default` | 既定に入れない | 今の値は `default` で、書かないのと変わらない |
+| Muse `tui.theme = "dracula"` | 既定 | 今の設定 |
+| Grok `models.default_reasoning_effort` | 既定に入れない | 人間の判断。モデルを Auto にするほうを選んだ |
 | Grok `[cli]`、Muse の既読・同意・`schema_version` | 扱わない | 本体が書く記録 |
 | Muse `mcpServers` | 既定に入れない。マシン固有か Muse 自身に任せる | 認証情報を含みうる |
 
@@ -316,11 +320,11 @@ Grok と Muse の設定は各マシンで手で作っていて、dotfiles から
 - 2026-12-13: 孫1・孫3 を spawn。孫2 は孫1 のマージ待ち
 - 2026-12-13: 孫3 の調査で、Grok の `managed_config.toml` は Grok 自身の同期先でもあり、同期で書き込み・削除されうると分かった。
   孫3 の提案を採り、司令官の判断で symlink から印つきの実ファイルへ変えた（設計3）
+- 2026-12-13: 既定に入れる項目を人間が決めた（背景2・設計3 の表）。Grok の Auto の ID が `default` であることを司令官が確かめた
 
 ## 最終 PR で人間に確認すること
 
 - デプロイしたあと Grok を何度か使い、`~/.grok/managed_config.toml` が残っていて `grok inspect` に既定が出るか
-- 既定とマシン固有の線引き（設計3 の表）。特に Grok の `permission_mode` を共通の既定に入れるか
 - `dash` の高さが足りないとき、Grok / Muse のグラフから省く順でよいか
 
 ## 孫1用プロンプト:
