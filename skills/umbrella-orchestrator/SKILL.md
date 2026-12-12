@@ -518,6 +518,7 @@ gh pr view <PR番号> -R <owner/name> --json baseRefName,reviews,commits
      ## 実装完了後の流れ（必須）
      実装が完了したら、以下を**自律的に**実行してください:
      1. PRを `gh pr create --draft` で Draft として作成する。**PRの向き先は必ず <傘ブランチ> にすること。main には絶対に出さない。**
+        作る前の push は `/pr-review-loop` の「全件を流すフックと push の打ち方」に従う（このスキルの本文を先に読む）
      2. /pr-review-loop を起動する（PRがない場合は Draft で作成し、そのままレビューを開始する）。
         レビューを頼む直前に `gh pr ready` で Ready にする
      3. レビュー指摘があれば修正し、承認されるまで繰り返す。修正は1ラウンド分をまとめて1回で push する
@@ -584,7 +585,8 @@ gh pr view <PR番号> -R <owner/name> --json baseRefName,reviews,commits
 3. **計画書を更新**
    - 該当行の状況を `⬜ 待機中` → `🔄 実装中` に
    - commit + push（`git add <計画書> && git commit -m "docs: 孫N spawn" && git push`）。pre-push フックが
-     テストを流すリポでは、このスキルのどの `git push` も `pr-review-loop`「全件を流すフックと push の打ち方」の形で打つ
+     テストを流すリポでは、このスキルでコミットを送る `git push`（ブランチの削除は除く）を `pr-review-loop`
+     「全件を流すフックと push の打ち方」の形で打つ
 
 #### 他リポの孫の spawn
 
@@ -638,7 +640,8 @@ gh pr view <PR番号> -R <owner/name> --json baseRefName,reviews,commits
    実装が完了したら、以下を**自律的に**実行してください:
    1. PRを `gh pr create --draft` で Draft として作成する。**PRの向き先は <既定ブランチ>（このリポの既定ブランチ）。**
       PR 本文に、傘の計画書（<傘のリポ名> の <計画書のパス>）と、関係する傘側の PR への
-      リンクを書く（複数リポにまたがる作業の継ぎ目）
+      リンクを書く（複数リポにまたがる作業の継ぎ目）。作る前の push は `/pr-review-loop` の
+      「全件を流すフックと push の打ち方」に従う（このスキルの本文を先に読む）
    2. /pr-review-loop を起動する（PRがない場合は Draft で作成し、そのままレビューを開始する）。
       レビューを頼む直前に `gh pr ready` で Ready にする
    3. レビュー指摘があれば修正し、承認されるまで繰り返す。修正は1ラウンド分をまとめて1回で push する
