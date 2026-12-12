@@ -4751,7 +4751,19 @@ class ReportGroupedViewsTests(OcwMeterTestCase):
         both = next(o for o in outputs if "Grok の週の上限の推移" not in o)
         for text in ("Codex の週の上限の推移", "日ごとの消費量", "Grok 今週の使用率", "Muse window の使用率"):
             self.assertIn(text, both)
-        self.assertIn("Muse・Grok・Codex の週のグラフ", dash(24))
+        # 80 桁 × 24 行で注記に警告が 2 つ (古い ingest・不正な行) 出ても収まり、省略の注記は切れない
+        state = pathlib.Path(self.home) / "state"
+        state.mkdir(exist_ok=True)
+        (state / "ingest-cursor.json").write_text(json.dumps({"files": {}, "last_ingest_at": "2026-01-01T00:00:00Z"}), encoding="utf-8")
+        (pathlib.Path(self.home) / "events" / "2026-08-04.jsonl").write_text("broken\n", encoding="utf-8")
+        for columns in ("80", "50"):
+            env["COLUMNS"] = columns
+            small = dash(24 if columns == "80" else 40)
+            for text in ("ingest の鮮度", "不正行", "の週のグラフ"):
+                self.assertIn(text, small)
+            omitted = small[small.index("省略:"):small.index("╯")]
+            self.assertNotIn("…", omitted)
+        env["COLUMNS"] = "100"
 
         # window のリセット時刻を過ぎた値は出さない。週の記録が 1 件だけでもタイルには値が出る
         self._seed_cli_quota_samples(window_resets_in_hours=-1, hours=[1])

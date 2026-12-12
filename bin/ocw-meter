@@ -4235,6 +4235,16 @@ def _dash_provider_tiles(valid_events, provider, result, now):
     return tiles
 
 
+def dash_compact_tiles(label, tiles, width):
+    """高さが足りないときの、provider のタイルの 1 行版 (「Grok  今週の使用率 71% · …」)。
+    tiles は dash_tiles と同じ優先順位順で、幅に入らなければ後ろから外す。"""
+    head = paint(label, "bold") + "  "
+    parts = [paint(t[1].removeprefix(label + " "), "dim") + " " + t[2] for t in tiles]
+    while len(parts) > 1 and _vis_width(head + " · ".join(parts)) > width:
+        parts.pop()
+    return head + " · ".join(parts)
+
+
 def _dash_omitted_lines(omitted, height, width, others):
     """省いたパネル (omitted: dash_layout の省略キー) を知らせる行。
     Grok / Muse の記録がある画面はタイルの段で高さが残らないので、週のグラフを 1 語にまとめた短い文にし、
@@ -4247,12 +4257,13 @@ def _dash_omitted_lines(omitted, height, width, others):
     charts = [QUOTA_PROVIDER_LABELS[k] for k in omitted if k in others]
     if charts:
         items.append("・".join(charts) + " の週のグラフ")
-    lines = [f"⚠ 高さ {height} 行に入らず省略: " + items[0]]
-    for item in items[1:]:
-        if disp_width(lines[-1] + "、" + item) <= width:
-            lines[-1] += "、" + item
+    lines = [f"⚠ 高さ {height} 行に入らず省略:"]
+    for i, item in enumerate(items):
+        sep, tail = "、" if i else " ", "、" if i + 1 < len(items) else ""
+        if disp_width(lines[-1] + sep + item + tail) <= width:
+            lines[-1] += sep + item
         else:
-            lines[-1] += "、"
+            lines[-1] += "、" if i else ""
             lines.append("  " + item)
     return lines
 
@@ -4265,7 +4276,8 @@ def dash_layout(budget, quota_ok, notes_lines, spills=None, others=None, omitted
     others: quota.sample がある Claude 以外の provider -> True (グラフを描ける) / False (描けず 1 行のメッセージ)。
     その provider ごとに見出しにタイルの 2 段が増える。無ければ配分は Claude だけのときと同じ。
     omitted_lines: 省略キーの一覧 -> 見出しに足す行数。
-    -> {"quota_rows", "daily_rows", "daily", "heatmap", "charts", "omitted", "overflow"}
+    全部省いても入らず、Grok / Muse の記録がある画面は、Claude 以外のタイルを provider ごとに 1 行へ詰める (compact)。
+    -> {"quota_rows", "daily_rows", "daily", "heatmap", "charts", "omitted", "compact", "overflow"}
     charts は others のうちグラフのパネルを出すもの。"""
     spills, others = spills or {}, others or {}
     d_min, d_max = DASH_DAILY_ROWS
@@ -4286,6 +4298,9 @@ def dash_layout(budget, quota_ok, notes_lines, spills=None, others=None, omitted
                 + (2 + DASH_HEATMAP_LINES + spills.get("heatmap", 0) if heatmap else 0))
         if budget is None or need <= budget:
             break
+    compact = budget is not None and need > budget and any(p in CLI_PROVIDERS for p in others)
+    if compact:
+        need -= len(others)  # タイルが provider ごとに 2 行から 1 行になる
     overflow = budget is not None and need > budget
     extra = 10 ** 6 if budget is None else max(0, budget - need)
     q_rows, d_rows = q_min, d_min
@@ -4298,7 +4313,7 @@ def dash_layout(budget, quota_ok, notes_lines, spills=None, others=None, omitted
         if not grew:
             break
     return {"quota_rows": q_rows, "daily_rows": d_rows, "daily": daily, "heatmap": heatmap,
-            "charts": shown, "omitted": omitted, "overflow": overflow}
+            "charts": shown, "omitted": omitted, "compact": compact, "overflow": overflow}
 
 
 def _dash_daily_legend(report, width):
@@ -4397,7 +4412,11 @@ def dash_lines(valid_events, footer_completeness, footer_freshness, now, height,
 
     head_body = dash_tiles(_dash_header_tiles(result, now), cw)
     for p, (p_result, _rows) in others.items():
-        head_body += dash_tiles(_dash_provider_tiles(valid_events, p, p_result, now), cw)
+        tiles = _dash_provider_tiles(valid_events, p, p_result, now)
+        if layout["compact"]:
+            head_body.append(dash_compact_tiles(QUOTA_PROVIDER_LABELS[p], tiles, cw))
+        else:
+            head_body += dash_tiles(tiles, cw)
     if layout["omitted"]:
         head_body += [paint(ln, "yellow") for ln in _dash_omitted_lines(layout["omitted"], height, cw, others)]
     lines = framed("header", head_body)
