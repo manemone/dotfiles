@@ -14,7 +14,8 @@ Easily deployable, cross-platform dotfiles managed with [mise](https://mise.jdx.
 | **skills** | AI agent skills, shared across Claude Code / Codex / OpenCode | — (built-in) |
 | **codex** | Codex CLI global instructions (`AGENTS.md` symlinked from a generated concatenation of `claude/CLAUDE.md` + machine-local personalization) | — (built-in) |
 | **opencode** | OpenCode global instructions (`AGENTS.md` symlinked from `claude/CLAUDE.md`; `opencode.json` wires in machine-local personalization) | — (built-in) |
-| **grok** | Grok CLI machine-local personalization (`~/.grok/rules/`); instructions, skills and hooks are read by Grok from `~/.claude` | — (built-in) |
+| **grok** | Grok CLI machine-local personalization (`~/.grok/rules/`) and default settings (`~/.grok/managed_config.toml`); instructions, skills and hooks are read by Grok from `~/.claude` | — (built-in) |
+| **muse** | Muse Code default and machine-local settings, merged into `~/.config/muse/settings.json` | — (needs python3) |
 | **windows-terminal** | Windows Terminal appearance on WSL2 (Dracula, UDEV Gothic, opacity), merged into Windows-side `settings.json`; installs the font | — (needs jq, curl, unzip) |
 
 ## Supported Platforms
@@ -182,7 +183,12 @@ for details. `bin/` changes should additionally be verified with
 │   ├── deploy.sh               # Generates AGENTS.md (claude/CLAUDE.md + CLAUDE.machine.md concatenated) and symlinks ~/.codex/AGENTS.md to it
 │   └── README.md
 ├── grok/
-│   ├── deploy.sh               # Symlinks CLAUDE.machine.md into ~/.grok/rules/
+│   ├── managed_config.toml     # Default settings, written to ~/.grok/managed_config.toml
+│   ├── deploy.sh               # Symlinks CLAUDE.machine.md into ~/.grok/rules/ and writes managed_config.toml
+│   └── README.md
+├── muse/
+│   ├── settings.json           # Default settings merged into ~/.config/muse/settings.json
+│   ├── deploy.sh               # Merges default + machine-local settings
 │   └── README.md
 ├── windows-terminal/
 │   ├── profile-defaults.json   # Appearance keys merged into profiles.defaults
@@ -347,7 +353,8 @@ See each tool's README for detailed configuration and troubleshooting:
 - [skills/README.md](skills/README.md) — AI agent skills and how they reach Claude Code, Codex and OpenCode
 - [codex/README.md](codex/README.md) — Codex CLI global instructions (generated concatenation of claude/CLAUDE.md + machine-local personalization)
 - [opencode/README.md](opencode/README.md) — OpenCode global instructions, machine-local personalization
-- [grok/README.md](grok/README.md) — Grok CLI personalization and per-machine setup (folder trust, status line, Herdr)
+- [grok/README.md](grok/README.md) — Grok CLI personalization, default settings and per-machine setup (folder trust, Herdr)
+- [muse/README.md](muse/README.md) — Muse Code default and machine-local settings
 - [windows-terminal/README.md](windows-terminal/README.md) — Windows Terminal appearance (WSL2), what it changes on the Windows side and how to restore
 - [zsh/README.md](zsh/README.md) — shell setup, plugin management, aliases, version managers
 - [nvim/README.md](nvim/README.md) — editor setup, LSP servers, keybindings, plugins

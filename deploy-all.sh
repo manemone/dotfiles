@@ -270,6 +270,24 @@ cmd_status() {
     log_info "Machine settings: $_cs_machine_path (not created yet — will be created empty on next deploy)"
   fi
 
+  _cs_grok_src="$(dotfiles_current_link)/grok/managed_config.toml"
+  if [ -d "$(skill_agent_home grok)" ] && [ -f "$_cs_grok_src" ]; then
+    _cs_grok_dst="$(skill_agent_home grok)/managed_config.toml"
+    case "$(grok_managed_config_state "$_cs_grok_src")" in
+      same) log_info "Grok default settings: $_cs_grok_dst (up to date)" ;;
+      missing) log_warn "Grok default settings: $_cs_grok_dst is missing — redeploy to restore it" ;;
+      differs) log_warn "Grok default settings: $_cs_grok_dst differs from the deployed source — redeploy to restore it" ;;
+      foreign) log_warn "Grok default settings: $_cs_grok_dst was not written by dotfiles (left alone)" ;;
+    esac
+  fi
+
+  _cs_muse_machine_path="$(dotfiles_muse_machine_json_path)"
+  if [ -f "$_cs_muse_machine_path" ]; then
+    log_info "Muse machine settings: $_cs_muse_machine_path (exists)"
+  else
+    log_info "Muse machine settings: $_cs_muse_machine_path (not created)"
+  fi
+
   _cs_machine_md_path="$(dotfiles_machine_md_path)"
   if [ -f "$_cs_machine_md_path" ]; then
     log_info "Machine personalization (CLAUDE.machine.md): $_cs_machine_md_path (exists)"

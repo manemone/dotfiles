@@ -3,7 +3,7 @@
 # tests/deploy_smoke.sh — deploy-all.sh のサンドボックス実行スモークテスト。
 # docs/design/DOC-2608020715-b_テスト方針.md の「サンドボックス実行」層を実装する。
 #
-# 対象は既定で bin,claude,skills,codex,opencode,grok。副作用が $HOME 配下に閉じ、
+# 対象は既定で bin,claude,skills,codex,opencode,grok,muse。副作用が $HOME 配下に閉じ、
 # かつネットワーク不要なツールに限定している（AGENTS.md 最重要ルール・
 # テスト方針を参照）。tmux はシステムへのパッケージインストール
 # （apt/brew）を、zsh は Antidote の、nvim は lazy.nvim の git clone を
@@ -13,7 +13,7 @@
 # パッケージインストールが実際に発生しうることを呼び出し側が理解すること。
 #
 # Usage:
-#   tests/deploy_smoke.sh              # 既定: bin,claude,skills,codex,opencode,grok
+#   tests/deploy_smoke.sh              # 既定: bin,claude,skills,codex,opencode,grok,muse
 #   tests/deploy_smoke.sh bin          # bin のみ
 #
 # set -e は使わない。1件のアサーション失敗で残りのチェックが埋もれるのを
@@ -30,7 +30,7 @@ REPO_ROOT=$(
   pwd
 )
 
-TOOLS="${1:-bin,claude,skills,codex,opencode,grok}"
+TOOLS="${1:-bin,claude,skills,codex,opencode,grok,muse}"
 
 FAIL=0
 CREATED_DIRS=()
@@ -192,7 +192,7 @@ wait_for_next_second() {
 copy_repo_snapshot() {
   local dest="$1" name
   mkdir -p "$dest"
-  for name in zsh nvim tmux bin claude skills codex opencode grok windows-terminal shared; do
+  for name in zsh nvim tmux bin claude skills codex opencode grok muse windows-terminal shared; do
     cp -a "$REPO_ROOT/$name" "$dest/$name"
   done
   cp -a "$REPO_ROOT/deploy-all.sh" "$dest/deploy-all.sh"
@@ -2111,6 +2111,165 @@ scenario_agent_instructions_not_installed_skip() {
   assert_not_exists "$sbx/.grok/rules/CLAUDE.machine.md"
 }
 
+# ── シナリオ: Muse の settings.json への重ね合わせ ───────────────────────
+# settings.json は Muse 自身も書く実ファイル（既読・同意・mcpServers）なので、
+# 配る側が持たない項目を消さないこと、読めないときに壊さないことを固定する。
+scenario_muse_settings() {
+  if ! has_tool muse; then
+    return
+  fi
+  log "── シナリオ: muse の settings.json の重ね合わせ"
+  local sbx prefix dst before out rc
+  new_sandbox
+  sbx="$SANDBOX_DIR"
+  prefix="$(dotfiles_prefix_for "$sbx")"
+  dst="$sbx/.config/muse/settings.json"
+
+  out="$(run_deploy "$sbx" --force --only muse 2>&1)"
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    fail "未導入の状態の deploy-all.sh --force --only muse が失敗 (exit=$rc)"
+    log "$out"
+    return
+  fi
+  assert_not_exists "$sbx/.config/muse"
+
+  mkdir -p "$sbx/.config/muse"
+  printf '%s\n' '{"schema_version":2,"tui":{"theme":"old","notice_shown":true},"mcpServers":{"a":{"token":"dummy"}},"mine":1}' >"$dst"
+  chmod 640 "$dst"
+  printf '%s\n' '{"tui":{"theme":"machine"},"mine":2}' >"$prefix/muse-settings.machine.json"
+  before="$(cat "$dst")"
+  wait_for_next_second
+  out="$(run_deploy "$sbx" --force --only muse --dry-run 2>&1)"
+  if [ "$(cat "$dst")" = "$before" ]; then
+    pass "muse: --dry-run では書かない"
+  else
+    fail "muse: --dry-run で settings.json が書き換わった"
+  fi
+
+  out="$(run_deploy "$sbx" --force --only muse 2>&1)"
+  rc=$?
+  if [ "$rc" -eq 0 ] && python3 -c '
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d == {"schema_version": 2, "tui": {"theme": "machine", "notice_shown": True},
+             "mcpServers": {"a": {"token": "dummy"}}, "mine": 2}
+' "$dst" && [ "$(find "$dst" -perm 640)" = "$dst" ]; then
+    pass "muse: マシン固有 > 既定 > 既存 で重ね、他の項目と権限を残す"
+  else
+    fail "muse: 重ねた結果か権限が想定と違う (exit=$rc)"
+    log "$out"
+  fi
+
+  # 中身が変わらなければ書かない（inode が変わらない）。
+  before="$(find "$dst" -printf '%i' 2>/dev/null || stat -f %i "$dst")"
+  wait_for_next_second
+  out="$(run_deploy "$sbx" --force --only muse 2>&1)"
+  if [ "$(find "$dst" -printf '%i' 2>/dev/null || stat -f %i "$dst")" = "$before" ]; then
+    pass "muse: 2回目のデプロイは書かない"
+  else
+    fail "muse: 中身が同じなのに書き直した"
+  fi
+
+  printf '%s\n' '{broken' >"$dst"
+  wait_for_next_second
+  out="$(run_deploy "$sbx" --force --only muse 2>&1)"
+  rc=$?
+  if [ "$rc" -ne 0 ] && [ "$(cat "$dst")" = '{broken' ]; then
+    pass "muse: 読めない settings.json は失敗として残す"
+  else
+    fail "muse: 読めない settings.json を扱えていない (exit=$rc)"
+    log "$out"
+  fi
+
+  # 無かったファイルは、Muse が起動に要る schema_version を持って作る。
+  rm "$dst" "$prefix/muse-settings.machine.json"
+  wait_for_next_second
+  out="$(run_deploy "$sbx" --force --only muse 2>&1)"
+  if grep -q '"schema_version": 1' "$dst" 2>/dev/null; then
+    pass "muse: 新規の settings.json に schema_version がある"
+  else
+    fail "muse: 新規の settings.json に schema_version が無い"
+    log "$out"
+  fi
+
+  out="$(run_uninstall "$sbx" --force --only muse 2>&1)"
+  rc=$?
+  if [ "$rc" -eq 0 ]; then
+    assert_real_file "$dst"
+  else
+    fail "uninstall.sh --force --only muse が失敗 (exit=$rc)"
+    log "$out"
+  fi
+}
+
+# ── シナリオ: Grok の managed_config.toml ────────────────────────────────
+# Grok 自身も組織の設定を同じパスへ同期するため、dotfiles の印が無いものは
+# 配布でも uninstall でも触らないことを固定する。
+scenario_grok_managed_config() {
+  if ! has_tool grok; then
+    return
+  fi
+  log "── シナリオ: grok の managed_config.toml"
+  local sbx dst src out rc
+  new_sandbox
+  sbx="$SANDBOX_DIR"
+  dst="$sbx/.grok/managed_config.toml"
+  src="$REPO_ROOT/grok/managed_config.toml"
+  mkdir -p "$sbx/.grok"
+
+  out="$(run_deploy "$sbx" --force --only grok --dry-run 2>&1)"
+  assert_not_exists "$dst"
+  out="$(run_deploy "$sbx" --force --only grok 2>&1)"
+  assert_real_file "$dst"
+  if cmp -s "$src" "$dst"; then
+    pass "grok: 配布元と同じ内容を書く"
+  else
+    fail "grok: managed_config.toml が配布元と違う"
+    log "$out"
+  fi
+
+  rm "$dst"
+  out="$(run_deploy "$sbx" --status 2>&1)"
+  if printf '%s' "$out" | grep -q 'managed_config.toml is missing'; then
+    pass "grok: --status が消えたことを出す"
+  else
+    fail "grok: --status が消えたことを出さない"
+    log "$out"
+  fi
+
+  # 印の無いファイルと symlink は、配布も uninstall も触らない。
+  local kind
+  for kind in file symlink; do
+    rm -f "$dst"
+    printf '%s\n' '[ui]' >"$sbx/org.toml"
+    if [ "$kind" = file ]; then
+      cp "$sbx/org.toml" "$dst"
+    else
+      cp "$src" "$sbx/org.toml"
+      ln -s "$sbx/org.toml" "$dst"
+    fi
+    cp "$sbx/org.toml" "$sbx/org.orig"
+    wait_for_next_second
+    out="$(run_deploy "$sbx" --force --only grok 2>&1)"
+    rc=$?
+    out="$out$(run_uninstall "$sbx" --force --only grok 2>&1)"
+    if [ "$rc" -eq 0 ] && cmp -s "$sbx/org.orig" "$dst" &&
+      { [ "$kind" = file ] || [ -L "$dst" ]; }; then
+      pass "grok: dotfiles のものでない $kind は残す"
+    else
+      fail "grok: dotfiles のものでない $kind を書き換えた (exit=$rc)"
+      log "$out"
+    fi
+  done
+
+  rm -f "$dst"
+  wait_for_next_second
+  out="$(run_deploy "$sbx" --force --only grok 2>&1)"
+  out="$(run_uninstall "$sbx" --force --only grok 2>&1)"
+  assert_not_exists "$dst"
+}
+
 # ── シナリオ12: デプロイ済み状態でのdry-runが作業ツリーへのリンクを提案しない ──
 
 scenario_claude_dry_run_matches_deployed_state() {
@@ -3778,6 +3937,10 @@ log
 scenario_skill_multi_agent_distribution
 log
 scenario_agent_instructions_not_installed_skip
+log
+scenario_muse_settings
+log
+scenario_grok_managed_config
 log
 scenario_claude_dry_run_matches_deployed_state
 log

@@ -191,6 +191,13 @@ for _tool in $TOOLS; do
     continue
   fi
 
+  # muse merges into a settings.json that also holds Muse's own data, so it
+  # is left in place.
+  if [ "$_tool" = "muse" ]; then
+    log_info "Nothing to remove for muse (its settings.json holds Muse's own data and is kept)."
+    continue
+  fi
+
   if [ -z "$_links" ] && [ -z "$_generated" ] && [ -z "$_skills_src" ]; then
     log_warn "No link list defined for '$_tool'. Skipping."
     continue
@@ -340,6 +347,26 @@ for _tool in $TOOLS; do
     done
   fi
   IFS="$_OLDIFS"
+
+  # --- grok: remove the default settings layer grok/deploy.sh wrote ----------
+  # Only a file carrying the dotfiles marker line; see
+  # grok_managed_config_state() in shared/helpers.sh.
+  if [ "$_tool" = "grok" ]; then
+    _grok_managed="$(skill_agent_home grok)/managed_config.toml"
+    case "$(grok_managed_config_state "$SCRIPT_DIR/grok/managed_config.toml")" in
+      same | differs)
+        if [ "${DRY_RUN:-0}" -eq 1 ]; then
+          printf '[DRY-RUN] rm -f %s\n' "$_grok_managed"
+        elif rm -f "$_grok_managed"; then
+          log_ok "Removed: $_grok_managed"
+        else
+          log_error "Failed to remove: $_grok_managed"
+          OVERALL_OK=1
+        fi
+        ;;
+      foreign) log_warn "Keeping $_grok_managed — it was not written by dotfiles." ;;
+    esac
+  fi
 
   # --- codex: remove the generated, concatenated AGENTS.md fixed-path
   # artifact (dotfiles_codex_agents_md_path(), shared/helpers.sh) when
