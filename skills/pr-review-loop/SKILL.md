@@ -258,6 +258,22 @@ Draft の間のジョブを飛ばす CI の設定では、Ready にして初め�
 CI の読み方（Draft の PR・`skipping` だけの check・Ready にした直後）は `umbrella-orchestrator/SKILL.md`
 §2.4「CI の確認」が正典で、承認の前の確認にもマージの前の確認にも同じ読み方を使う。
 
+### 全件を流すフックと push の打ち方
+
+**full suite をどのフックが流すか**は、リポの `AGENTS.md`・`.githooks/`・`.pre-commit-config.yaml` を読んで決める
+（pre-commit / pre-push / どちらも流さない）。コードを変えても一部のテストしか流さないフックは「流さない」に数える。
+
+**pre-push フックが全件を流すリポの push は、順番待ちとテストで数分かかることがある。** 次のように打つ:
+
+- コマンドの時間切れで殺されない形（Claude Code なら Bash の `run_in_background: true`）で打ち、終わるのを待つ
+- 終了コードが 0 で、`git ls-remote origin <ブランチ>` の SHA が手元の HEAD と同じことを確かめてから、次
+  （PR の作成・Ready・レビューの依頼）へ進む。`gh pr create` は push 済みのブランチに打つ（中で push させない）
+- 終了コード 0 だけでは全件が緑とは言えない（フックが有効でないワークツリーでも push は通る）。push の出力で、
+  全件が合格したこと（件数や、同じツリーが合格済みという表示）を確かめる。どちらも無ければ、フックが省いた理由を
+  示している場合（docs だけの変更など）を除き、`TEST_CMD` を1回流す
+- フックが push を止めたら、テストの失敗は直して新しいコミットを足してから、混雑などで待ちきれなかった場合は
+  時間をおいて、打ち直す
+
 ## Phase 1: コンテキスト収集
 
 サイクル開始時に1回だけ実行:
@@ -499,7 +515,7 @@ command -v ocw-meter >/dev/null && ocw-meter event phase.start --phase self_revi
    ```bash
    command -v ocw-meter >/dev/null && ocw-meter event phase.start --phase lint_test --source pr-review-loop --round "$ROUND" || true
    # LINT_CMD が設定されていれば実行
-   # TEST_CMD が設定されていれば実行
+   # TEST_CMD が設定されていれば実行（pre-push フックが full suite を流すリポは対象を絞った実行だけ。全件は push で流れる）
    command -v ocw-meter >/dev/null && ocw-meter event phase.end --phase lint_test --source pr-review-loop --round "$ROUND" || true
    ```
 
@@ -523,7 +539,8 @@ command -v ocw-meter >/dev/null && ocw-meter event phase.start --phase self_revi
 ### 完了条件
 
 - 全7次元をチェックしたと言える
-- `LINT_CMD` + `TEST_CMD` が設定されていれば実行し、緑であること
+- `LINT_CMD` + `TEST_CMD` が設定されていれば実行し、緑であること（pre-push フックが full suite を流すリポでは、
+  全件の緑は「全件を流すフックと push の打ち方」の出力の確認で確かめる）
 - 「ここ大丈夫かな」と一瞬でも思った箇所を修正した
 - どうしても自信がない箇所だけ、PR説明文に「レビュワーに特に見てほしい点」として明記した
 
@@ -858,14 +875,17 @@ production code / 実行スクリプト / runtime config / 依存 / build設定 
      `skipping` で残る）。Ready にした直後で、その後の実行がまだ見えないときは「実行中」
   2. **実装者が現HEADで実行し、GitHubコメントにSHA付きで結果を記録している。** 自己申告であり、
      実行環境も実装者のローカルである。内容の妥当性（コマンド・examples数・failures数）は読む
-  3. **pre-commit フックが現HEADのコミット作成時に full suite を実行している。** 2と同じく
-     自己申告で、**強度は2と同等であって CI とは別格**。フックは commit 前の**ワーキングツリー**
-     に対して走るため、`--no-verify`・未ステージ変更の混在・`--amend`・rebase では現HEADのツリーと
-     一致しない。この不一致は**SHAの照合では検出できない**（SHAが合っていても、そのツリーが
-     テストされたとは限らない）
+  3. **フック（pre-commit か pre-push）が現HEADに full suite を実行している。** どちらが全件を流すかは
+     リポの `AGENTS.md`・`.githooks/`・`.pre-commit-config.yaml` で確かめる。2と同じく自己申告で、
+     **強度は2と同等であって CI とは別格**。どちらのフックもテストするのは**ワーキングツリー**で、
+     現HEADのツリーとの不一致は**SHAの照合では検出できない**:
+     - pre-commit は commit 前に走るため、`--no-verify`・未ステージ変更の混在・`--amend`・rebase で一致しなくなる
+     - pre-push は走る時点でコミットがあり HEAD の SHA は確定しているが、テストするのは push する SHA ではない。
+       未コミットの変更の混在・HEAD でないブランチの push・`git push --no-verify` では一致しない。
+       フックがテストを省いた push は証拠にならない
 
 - **SHAの一致は必要条件であって十分条件ではない。** 2 / 3 を根拠にする場合は、記録されたSHAと
-  現HEADの一致に加えて、実装者が `--no-verify` を使っていないこと・実行結果の内容が妥当なことを
+  現HEADの一致に加えて、実装者が `--no-verify` を（commit でも push でも）使っていないこと・実行結果の内容が妥当なことを
   コメントから確認する。確認できなければ、後述「レビュワー自身が full suite を実行する場合」に従って実行する
 
 ### B. runtime behavior に影響しない変更
@@ -888,7 +908,11 @@ production code / 実行スクリプト / runtime config / 依存 / build設定 
 - dependency / shared config / build infrastructure など影響範囲の広い変更
 - targeted test が失敗した
 - 影響範囲を合理的に限定できない
-- CI や pre-commit の結果の信頼性に疑義がある
+- CI やフックの結果の信頼性に疑義がある
+
+`TEST_CMD` が「同じツリーの合格の記録があれば、流さずに合格を返す」ものだとリポの `AGENTS.md` に書いてあるなら、
+A に分類した変更（ラウンド1を含む）なら、上に当たらなくても打って確かめてよい（実装者の申告を読むより確かな
+証拠になる）。
 
 ### 承認の条件
 
@@ -1377,16 +1401,16 @@ command -v ocw-meter >/dev/null && ocw-meter event phase.start --phase fix --sou
          該当ディレクトリのみ、など）。`LINT_CMD` も変更ファイルに絞れるなら絞る
       2. 修正する
       3. 同じ targeted test で確認する
-      4. **full suite はコミット時に1回だけ。** pre-commitフックが full suite を走らせる
-         リポジトリでは、フックに任せて手動での事前実行を重ねない。フックが無い、または
-         full suite を走らせないリポジトリでのみ、コミット直前に1回 `TEST_CMD` を実行する
-      5. その full suite の結果（コマンドと examples / failures 数）は、コミット後の
-         **HEAD SHA を明記して** Phase 6 のサマリーコメントに記録する。レビュワーはこれを
+      4. **full suite は1回だけ。** pre-commit か pre-push のフックが full suite を走らせる
+         リポジトリ（「全件を流すフックと push の打ち方」）では、フックに任せて手動の実行を重ねない。
+         どちらのフックも流さないリポジトリでのみ、コミット直前に1回 `TEST_CMD` を実行する
+      5. その full suite の結果（コマンドと examples / failures 数）は、コミット後
+         （pre-push フックが流すリポは、push の出力で全件の合格を確かめた後）の **HEAD SHA を明記して** Phase 6 のサマリーコメントに記録する。レビュワーはこれを
          「現HEADに対する full-suite 証拠」として再利用し、同じ suite を重複実行しない。
          SHA を書かないと証拠として使えず、レビュワー側で full suite が回り直す
 
       targeted と full を設定で分けられない場合、無理に設定機構を足さない。
-      「修正中は targeted、コミット時に full」という運用だけ守れば十分である。
+      「修正中は targeted、コミットか push で full を1回」という運用だけ守れば十分である。
    c. **無関係変更の混入チェック**: `git diff` で自分が変更した全行を目視。レビュー指摘と無関係な変更が混ざっていないか確認。
    d. **対応漏れのセルフチェック**: 全指摘リストを見ながら、1件も漏らさず対応したか確認。**1件でも対応が曖昧ならコミットする前に修正する。**
 
@@ -1414,6 +1438,8 @@ git commit -m "fix: <修正内容の要約>
 git push origin HEAD
 ```
 
+pre-push フックが full suite を流すリポでは、「全件を流すフックと push の打ち方」の形で打つ。
+
 工程計測:
 
 ```bash
@@ -1436,9 +1462,9 @@ command -v ocw-meter >/dev/null && ocw-meter event phase.start --phase reply --s
    - レビュワーへの再依頼プロンプトは短くてよいが、**GitHubのPRコメントは丁寧に書く**。この2つを混同しない。
 2. 全返信後、PRレベルのサマリーコメント（`gh pr comment`。同じ手順の形）で全指摘の対応状況を個別に列挙し、テスト結果も記載する。
    - **テスト結果は「対象HEAD SHA + 実行コマンド + 結果（examples / failures 数）」の形で書く。**
-     full suite を pre-commit フックが実行した場合は、その旨とSHAを書く。レビュワーはこれを
+     full suite をフック（pre-commit / pre-push）が実行した場合は、その旨とSHAを書く。レビュワーはこれを
      現HEADの full-suite 証拠として再利用するため、SHA の明記を省略しない。
-   - **`--no-verify` でフックを迂回した場合は、その事実を必ず書く。** 書かないと、レビュワーは
+   - **commit か push で `--no-verify` を使ってフックを迂回した場合は、その事実を必ず書く。** 書かないと、レビュワーは
      フックが走ったものとして full suite の再実行を省き、誰もテストしていない HEAD が承認される。
    - 修正が**コメント・docs のみ**（runtime behavior に影響しない）だと考える場合は、その旨を
      書いてよい。ただしこれは参考情報であり、**検証範囲を決めるのはレビュワー自身の分類である。**
@@ -1573,7 +1599,7 @@ herdr agent prompt "$REVIEWER_PANE" "以下を読んでPRレビューを実行�
 3. **現HEADに対する full-suite 保証が存在することを確認。** 承認条件は「レビュワー自身が
    full suite を回した」ではなく、**「現HEADに対する信頼できる full-suite 成功結果が存在し、
    レビュワーがそれを確認した」**である。証拠の強さは、強い順に
-   **CI green（独立した証拠）＞ 実装者がSHA付きで記録した結果 ＝ pre-commit フックによる実行
+   **CI green（独立した証拠）＞ 実装者がSHA付きで記録した結果 ＝ pre-commit / pre-push フックによる実行
    （どちらも自己申告）**。自己申告を根拠にする場合は、SHAの一致に加えて `--no-verify` の申告が
    無いことを確認する。現HEADに対する結果が確認できない場合は完了報告に進まず、`TEST_CMD` を
    実行して結果を現HEADのSHA付きで記録する。**`CI_GATE=after`（Phase 0.5）のときは、この手順は
