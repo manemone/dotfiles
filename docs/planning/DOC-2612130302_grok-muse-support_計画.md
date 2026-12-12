@@ -266,11 +266,16 @@ Grok と Muse の設定は各マシンで手で作っていて、dotfiles から
 
 ### Grok
 
-- 既定は `grok/managed_config.toml` に書き、`$GROK_HOME/managed_config.toml` へ symlink する。マシン固有の層は、もともと
-  マシンごとのファイルで優先順位も上の `config.toml` とし、dotfiles はこれを書き換えない。これで TOML のマージも生成も要らない
-- 先に、Grok 自身が `managed_config.toml` を書き換える・消すことがあるかを、付属文書と一時ディレクトリの `GROK_HOME` で確かめる。
-  symlink 経由で世代の中へ書き込まれうる、または層として効かないと分かったら、実装を進めず司令官に知らせる
-- 実ファイルの `managed_config.toml` が既にあるマシン（組織の管理下）では、上書きせず警告して飛ばす
+- 既定は `grok/managed_config.toml` に書き、`$GROK_HOME/managed_config.toml` に**実ファイルとして書き出す**（symlink にしない）。
+  マシン固有の層は、もともとマシンごとのファイルで優先順位も上の `config.toml` とし、dotfiles はこれを書き換えない。
+  これで TOML のマージは要らない
+- symlink にしない理由: このファイルは Grok が組織の管理画面と同期する先でもあり、同期の書き込みが symlink をたどると世代の中が
+  書き換わる。署名つきの同期の動きは手元で確かめられないので、起きても世代に届かない形にする
+- 先頭に dotfiles が書き出した印のコメントを入れる。**印の無い既存のファイル（symlink を含む）は、上書きも削除もせず警告して飛ばす。**
+  `uninstall.sh` は印のあるファイルだけを消す。中身が同じなら書かない。途中で失敗しても壊れたファイルを残さない書き方にする
+- Grok が同期でこのファイルを消すと、既定が黙って効かなくなる。`--status` で「無い」「配布元と違う」が分かるようにし、
+  README に `grok inspect` での確かめ方と、配り直せば戻ることを書く。個人のアカウントの通常の起動で消えないかは手元で確かめられて
+  いないので、ADR に未確認と書く
 
 ### Muse
 
@@ -309,9 +314,12 @@ Grok と Muse の設定は各マシンで手で作っていて、dotfiles から
 - 2026-12-13: 計画書を起草。司令官がブリーフに加えて確かめたのは、Grok の `managed_config.toml` の層（4.5）、Muse が
   `~/.claude/skills` を読むこと（4.6）、`is_claude_quota_sample()` が Codex 以外をすべて Claude とみなすこと（背景3）
 - 2026-12-13: 孫1・孫3 を spawn。孫2 は孫1 のマージ待ち
+- 2026-12-13: 孫3 の調査で、Grok の `managed_config.toml` は Grok 自身の同期先でもあり、同期で書き込み・削除されうると分かった。
+  孫3 の提案を採り、司令官の判断で symlink から印つきの実ファイルへ変えた（設計3）
 
 ## 最終 PR で人間に確認すること
 
+- デプロイしたあと Grok を何度か使い、`~/.grok/managed_config.toml` が残っていて `grok inspect` に既定が出るか
 - 既定とマシン固有の線引き（設計3 の表）。特に Grok の `permission_mode` を共通の既定に入れるか
 - `dash` の高さが足りないとき、Grok / Muse のグラフから省く順でよいか
 
@@ -561,9 +569,9 @@ PR を作る前に `docs/design/DOC-2608020715_プルリクエストの作法.md
 
 ## やること
 
-1. Grok の `managed_config.toml` が既定値の層として効くこと、Grok がこのファイルを書き換えないことを、一時ディレクトリの
+1. Grok の `managed_config.toml` が既定値の層として効くこと、Grok がこのファイルを書き換えるかどうかを、一時ディレクトリの
    `GROK_HOME` と `grok inspect --json` で確かめる。前提が崩れたら司令官に知らせる（設計3）
-2. `grok/managed_config.toml` を足し、`grok/deploy.sh` で symlink する
+2. `grok/managed_config.toml` を足し、`grok/deploy.sh` で印つきの実ファイルとして書き出す（設計3）
 3. `muse/`（`settings.json`・`deploy.sh`・`README.md`）を新設し、既定とマシン固有の設定を既存の `settings.json` に重ねる
 4. Muse に `~/.claude/CLAUDE.md` と `CLAUDE.machine.md` が届くかを確かめる（設計3 の範囲を超えて作り込まない）
 5. `shared/helpers.sh`・`uninstall.sh`・`--status`・ルートの `README.md` と `AGENTS.md` を新しいツールに合わせる
@@ -580,6 +588,7 @@ PR を作る前に `docs/design/DOC-2608020715_プルリクエストの作法.md
 - **既存の `settings.json` が壊れている・マージに失敗したときに、元のファイルを失わない。この regression は必ず自動テストで固定する**
 - 優先順位が マシン固有 > 既定 > 既存 になり、2回続けて配っても結果が変わらない
 - `uninstall.sh` が Muse の `settings.json` と Grok の `config.toml` を消さない
+- 印の無い `managed_config.toml` を、配布でも `uninstall.sh` でも上書き・削除しない
 - Grok / Muse が入っていないマシンでは何も作らない。`--dry-run` では何も書かない
 
 各項目と test example を1対1対応させる必要はない。複数の条件を1つの scenario で検証してよい。
