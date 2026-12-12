@@ -118,7 +118,7 @@ is_wsl() {
 # skills/deploy.sh creates a repo-owned agent home itself when it is missing
 # (agent_home_mode), precisely so that `--only skills` and every --dry-run
 # behave the same as a full deploy.
-AVAILABLE_TOOLS="zsh nvim tmux bin claude skills codex opencode grok windows-terminal"
+AVAILABLE_TOOLS="zsh nvim tmux bin claude skills codex opencode grok muse windows-terminal"
 
 # resolve_tools <only_tools> <var_name>
 # Resolves a comma-separated tool filter against AVAILABLE_TOOLS.
@@ -275,8 +275,8 @@ links_for_tool() {
       printf '%s\n' \
         "$(skill_agent_home grok)/rules/CLAUDE.machine.md"
       ;;
-      # windows-terminal deliberately has no arm: it creates no $HOME-side
-      # links, only edits Windows Terminal's settings.json in place.
+      # windows-terminal and muse deliberately have no arm: they create no
+      # $HOME-side links, only edit the tool's own settings.json in place.
       # skills deliberately has no arm: its $HOME-side links are one per
       # skill directory auto-detected under skills/, across every agent in
       # skill_agents() — a set that changes whenever a skill is added or
@@ -415,6 +415,8 @@ skill_agent_home() {
     # grok is not in skill_agents(): it reads ~/.claude/skills itself, so
     # this arm only serves grok/deploy.sh and links_for_tool().
     grok) printf '%s\n' "${GROK_HOME:-$HOME/.grok}" ;;
+    # Same for muse: only muse/deploy.sh uses this arm.
+    muse) printf '%s\n' "${XDG_CONFIG_HOME:-$HOME/.config}/muse" ;;
   esac
 }
 
@@ -698,6 +700,37 @@ dotfiles_current_link() {
 # deploy-all.sh --status (reports its path and existence).
 dotfiles_machine_json_path() {
   printf '%s' "$(dotfiles_prefix)/settings.machine.json"
+}
+
+# dotfiles_muse_machine_json_path
+# Print the path to the machine-specific Muse settings entity, which
+# muse/deploy.sh layers on top of muse/settings.json. A fixed path outside any
+# generation, for the same reason as dotfiles_machine_json_path().
+dotfiles_muse_machine_json_path() {
+  printf '%s' "$(dotfiles_prefix)/muse-settings.machine.json"
+}
+
+# grok_managed_config_state <src>
+# Print how $GROK_HOME/managed_config.toml relates to <src>, the copy this
+# repo distributes: "missing", "same", "differs" (ours, but out of date) or
+# "foreign". Ours means a regular file whose first line starts with the
+# dotfiles marker below (a fixed prefix, so that rewording the rest of the
+# comment does not orphan files already written). Anything else, a symlink
+# included, belongs to someone else — Grok also syncs an organization's policy into this
+# path — and must be neither overwritten nor removed.
+grok_managed_config_state() {
+  _gmcs_dst="$(skill_agent_home grok)/managed_config.toml"
+  if [ ! -e "$_gmcs_dst" ] && [ ! -L "$_gmcs_dst" ]; then
+    printf '%s\n' missing
+  elif [ -L "$_gmcs_dst" ] || [ ! -f "$_gmcs_dst" ]; then
+    printf '%s\n' foreign
+  elif ! head -n 1 "$_gmcs_dst" | grep -q '^# Managed by dotfiles (grok/deploy\.sh)'; then
+    printf '%s\n' foreign
+  elif cmp -s "$1" "$_gmcs_dst"; then
+    printf '%s\n' same
+  else
+    printf '%s\n' differs
+  fi
 }
 
 # dotfiles_machine_md_path

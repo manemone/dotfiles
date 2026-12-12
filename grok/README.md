@@ -10,14 +10,16 @@ Grok CLI（`grok`）を Claude Code / Codex と近い使い勝手にする。Gro
 - `~/.claude/skills/`（`skills/` が配るスキル）
 - `~/.claude/settings.json` の permissions とフック
 
-足りないのは1つだけで、Grok は `CLAUDE.md` の `@~/.claude/CLAUDE.machine.md` を展開しない。
+指示の側で足りないのは1つだけで、Grok は `CLAUDE.md` の `@~/.claude/CLAUDE.machine.md` を展開しない。
 そこで `deploy.sh` は、マシンごとの人格のパーソナライズ（[claude/README.md](../claude/README.md)）
-を Grok のホームのルールとして symlink する。設計の理由は
-[ADR DOC-2612040101](../docs/adr/DOC-2612040101_grok-support.md)。
+を Grok のホームのルールとして symlink する。あわせて、既定の設定を `managed_config.toml` として書き出す
+（§3）。設計の理由は [ADR DOC-2612040101](../docs/adr/DOC-2612040101_grok-support.md) と
+[ADR DOC-2612130308](../docs/adr/DOC-2612130308_grok-muse-settings.md)。
 
-| リンク先 | 指す実体 |
+| 配布先 | 内容 |
 |---|---|
-| `${GROK_HOME:-~/.grok}/rules/CLAUDE.machine.md` | 固定パスの `CLAUDE.machine.md`（世代を経由しない） |
+| `${GROK_HOME:-~/.grok}/rules/CLAUDE.machine.md` | 固定パスの `CLAUDE.machine.md` への symlink（世代を経由しない） |
+| `${GROK_HOME:-~/.grok}/managed_config.toml` | [`grok/managed_config.toml`](managed_config.toml) を写した実ファイル |
 
 ## 1. Requirements
 
@@ -37,30 +39,54 @@ Grok CLI（`grok`）を Claude Code / Codex と近い使い勝手にする。Gro
 （Grok はエラーを出さずに無視する）。パーソナライズの編集は `persona`。次に始めた会話から
 反映される。
 
-## 3. マシンごとに手でする設定
+## 3. 設定
 
-deploy は `~/.grok/config.toml` と `trusted_folders.toml` を書き換えない。必要なら次を行う。
+### 3.1 配る既定（`managed_config.toml`）
 
-### 3.1 フォルダの信頼
+Grok は `managed_config.toml` を `config.toml` より下の層として読む。dotfiles は次を配る。
 
-信頼していないフォルダでは、Grok はリポの `AGENTS.md` を読まず、**対話では自分のフック
-（`~/.claude/settings.json` の `git-guard.sh` を含む）も動かさない**。使うリポで一度
-`grok --trust` で起動する（または会話中に `/hooks-trust`）。元のリポを信頼すれば、その
-ワークツリーも信頼済みになる。
+| 項目 | 値 |
+|---|---|
+| `ui.permission_mode` | `always-approve` |
+| `ui.status_line` | 組み込みの状態行（`cwd`・`model`・`context`・`cost`） |
+| `models.default` | `default`（画面で Auto と出るモデル） |
 
-### 3.2 モデル名と文脈の使用率の表示
+> **`always-approve` は、操作の承認の確認を省く設定。** `deny` ルール・フック・一部の `ask` ルールは
+> 引き続き効く（ただし信頼していないフォルダの対話ではフックが動かない。§3.3）。確認を出したい
+> マシンでは §3.2 のように上書きする。
 
-初期状態では非表示。`~/.grok/config.toml` に足す。
+状態行に利用枠の残りは出せない。会話中の `/usage`、またはシェルの `grok usage` で見る。
 
-```toml
-[ui.status_line]
-type = "builtin"
-items = ["cwd", "model", "context", "cost"]
+先頭行は dotfiles が書いた印。印の無い `managed_config.toml`（組織の設定が同期されたもの、手で作った
+もの、symlink）があるマシンでは、配布も `uninstall.sh` も警告して触らない。
+
+Grok はこのパスを組織の管理画面とも同期するため、消されたり書き換えられたりすると既定が効かなくなる。
+次で確かめ、`./deploy-all.sh --only grok` で配り直す（組織の設定に置き換わっていた場合は印が無いので
+上書きしない）。
+
+```bash
+grok inspect --json | jq .configSources   # managed_config.toml の層があるか
+./deploy-all.sh --status                  # 無い・配布元と違うを表示する
 ```
 
-利用枠の残りはこの行に出せない。会話中の `/usage`、またはシェルの `grok usage` で見る。
+### 3.2 マシンごとに変える（`config.toml`）
 
-### 3.3 Herdr の連携
+`~/.grok/config.toml` に書いた値が既定に勝つ。deploy はこのファイルを書き換えない。例えば承認の確認を
+出すようにする:
+
+```toml
+[ui]
+permission_mode = "ask"
+```
+
+### 3.3 フォルダの信頼
+
+deploy は `trusted_folders.toml` を書き換えない。信頼していないフォルダでは、Grok はリポの `AGENTS.md` を
+読まず、**対話では自分のフック（`~/.claude/settings.json` の `git-guard.sh` を含む）も動かさない**。使う
+リポで一度 `grok --trust` で起動する（または会話中に `/hooks-trust`）。元のリポを信頼すれば、その
+ワークツリーも信頼済みになる。
+
+### 3.4 Herdr の連携
 
 ```bash
 herdr integration install grok

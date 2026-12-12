@@ -1,0 +1,13 @@
+# Managed by dotfiles (grok/deploy.sh). Overwritten on deploy; set per-machine values in config.toml.
+
+[ui]
+# Skips approval prompts. deny rules, hooks and some ask rules still apply.
+permission_mode = "always-approve"
+
+[ui.status_line]
+type = "builtin"
+items = ["cwd", "model", "context", "cost"]
+
+[models]
+# The model shown as "Auto" has the ID "default".
+default = "default"

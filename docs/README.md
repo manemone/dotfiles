@@ -125,6 +125,7 @@
 | DOC-2611010251 | [transcript-retention-days.md](adr/DOC-2611010251_transcript-retention-days.md) | Claude Code の transcript の保持期間 `cleanupPeriodDays` を 90 日にした決定。ingest 前に transcript が消えた欠落の仕組み・自動の取り込みの「保険」である理由・ディスク使用量の実測と 30/90/180/365 の比較・`0` が検証エラーである出典・`settings.machine.json` での上書き |
 | DOC-2612050828 | [windows-terminal-appearance.md](adr/DOC-2612050828_windows-terminal-appearance.md) | Windows Terminal の見た目を、`settings.json` の `profiles.defaults` と配色へのマージで配る決定。symlink・JSON フラグメント・手順のみを却下した理由、フォントのユーザー単位インストール、`HOME` を差し替えた実行でスキップする理由 |
 | DOC-2612102046 | [machine-hooks-concat.md](adr/DOC-2612102046_machine-hooks-concat.md) | `settings.machine.json` の `hooks` を配布物の `hooks` にイベント名ごとに連結する決定（issue #117）。JSON として等しいエントリは重複させない・machine 設定から配布物のフックを外す手段は作らない・警告だけを出す案と無効化の一覧を用意する案の却下理由を記録 |
+| DOC-2612130308 | [grok-muse-settings.md](adr/DOC-2612130308_grok-muse-settings.md) | Grok と Muse の既定の設定とマシン固有の設定を配る決定。Grok は `managed_config.toml` を印つきの実ファイルで書き出し、Muse は `settings.json` に重ねる。確かめた事実と未確認の点、却下した案を記録 |
 
 ### planning/ — ロードマップ・計画
 
