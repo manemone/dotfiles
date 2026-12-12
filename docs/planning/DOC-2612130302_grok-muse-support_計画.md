@@ -19,9 +19,9 @@ Grok CLI（`grok`）と Muse Code（`muse`）を Claude Code / Codex と並べ�
 
 | 孫 | ブランチ | 内容 | 状況 |
 |---|---|---|---|
-| 1 | `gm-01-ingest` | Grok と Muse の会話の使用量を `ingest` で `usage.message` に取り込み、利用枠を裏で取得して `quota.sample` に書く。Claude・Codex の枠の集計には混ぜない | ⬜ 待機中 |
+| 1 | `gm-01-ingest` | Grok と Muse の会話の使用量を `ingest` で `usage.message` に取り込み、利用枠を裏で取得して `quota.sample` に書く。Claude・Codex の枠の集計には混ぜない | 🔄 実装中 |
 | 2 | `gm-02-display` | `report --quota-progress --provider` と `dash` に Grok と Muse の利用枠を出す（記録が無いマシンでは今と同じ見た目） | ⬜ 待機中 |
-| 3 | `gm-03-settings` | Grok と Muse の既定の設定とマシン固有の設定を配る仕組み（`grok/` の拡張と `muse/` の新設）と ADR | ⬜ 待機中 |
+| 3 | `gm-03-settings` | Grok と Muse の既定の設定とマシン固有の設定を配る仕組み（`grok/` の拡張と `muse/` の新設）と ADR | 🔄 実装中 |
 
 依存:
 
@@ -308,6 +308,7 @@ Grok と Muse の設定は各マシンで手で作っていて、dotfiles から
 
 - 2026-12-13: 計画書を起草。司令官がブリーフに加えて確かめたのは、Grok の `managed_config.toml` の層（4.5）、Muse が
   `~/.claude/skills` を読むこと（4.6）、`is_claude_quota_sample()` が Codex 以外をすべて Claude とみなすこと（背景3）
+- 2026-12-13: 孫1・孫3 を spawn。孫2 は孫1 のマージ待ち
 
 ## 最終 PR で人間に確認すること
 
