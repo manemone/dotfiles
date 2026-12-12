@@ -713,16 +713,18 @@ dotfiles_muse_machine_json_path() {
 # grok_managed_config_state <src>
 # Print how $GROK_HOME/managed_config.toml relates to <src>, the copy this
 # repo distributes: "missing", "same", "differs" (ours, but out of date) or
-# "foreign". Ours means a regular file that starts with the same first line as
-# <src> (the dotfiles marker comment). Anything else, a symlink included,
-# belongs to someone else — Grok also syncs an organization's policy into this
+# "foreign". Ours means a regular file whose first line starts with the
+# dotfiles marker below (a fixed prefix, so that rewording the rest of the
+# comment does not orphan files already written). Anything else, a symlink
+# included, belongs to someone else — Grok also syncs an organization's policy into this
 # path — and must be neither overwritten nor removed.
 grok_managed_config_state() {
   _gmcs_dst="$(skill_agent_home grok)/managed_config.toml"
   if [ ! -e "$_gmcs_dst" ] && [ ! -L "$_gmcs_dst" ]; then
     printf '%s\n' missing
-  elif [ -L "$_gmcs_dst" ] || [ ! -f "$_gmcs_dst" ] ||
-    [ "$(head -n 1 "$_gmcs_dst")" != "$(head -n 1 "$1")" ]; then
+  elif [ -L "$_gmcs_dst" ] || [ ! -f "$_gmcs_dst" ]; then
+    printf '%s\n' foreign
+  elif ! head -n 1 "$_gmcs_dst" | grep -q '^# Managed by dotfiles (grok/deploy\.sh)'; then
     printf '%s\n' foreign
   elif cmp -s "$1" "$_gmcs_dst"; then
     printf '%s\n' same
