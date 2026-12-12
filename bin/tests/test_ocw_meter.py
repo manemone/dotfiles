@@ -4758,7 +4758,7 @@ class ReportGroupedViewsTests(OcwMeterTestCase):
         (pathlib.Path(self.home) / "events" / "2026-08-04.jsonl").write_text("broken\n", encoding="utf-8")
         for columns in ("80", "50"):
             env["COLUMNS"] = columns
-            small = dash(24 if columns == "80" else 40)
+            small = dash(24 if columns == "80" else 60)
             for text in ("ingest の鮮度", "不正行", "の週のグラフ"):
                 self.assertIn(text, small)
             omitted = small[small.index("省略:"):small.index("╯")]

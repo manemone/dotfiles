@@ -267,7 +267,9 @@ subcommands:
     shows in the notes). The heights follow the terminal: the charts are
     squeezed first, and if that is not enough the Muse chart, the Grok
     chart, the heatmap, the daily columns, then the Codex chart, are left
-    out (a warning line says so).
+    out (a warning line says so). If it still does not fit and there are Grok
+    or Muse samples, the tiles of each provider other than Claude shrink to
+    one line each (items that do not fit the width are dropped from the end).
     Only for a provider with at least one quota.sample, the header gains a
     row of its tiles and its weekly-limit chart appears under the Claude
     one (Codex: 5-hour %, weekly %, time to the weekly reset / Grok: weekly
