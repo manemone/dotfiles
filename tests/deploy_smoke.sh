@@ -1054,7 +1054,7 @@ scenario_claude_allow_preservation() {
 
   # --- ケースA: settings.machine.json 無しでも、既存生成物の allow が
   #     保全される。保全対象外の ask（手で足された分。背景3-Aの再現）は
-  #     引き継がれず、ベースの deny/ask も弱められないこと。 ---
+  #     引き継がれず、ベースの deny も弱められないこと。 ---
   new_sandbox
   sbx="$SANDBOX_DIR"
   mkdir -p "$sbx/.claude"
@@ -1083,11 +1083,16 @@ JSONEOF
     else
       pass "保全対象外のask(手動追加分)は引き継がれない(allowだけを保全)"
     fi
-    if grep -qF '"Bash(git push --force)"' "$sbx/.claude/settings.json" &&
-      grep -qF 'Read(./.env)' "$sbx/.claude/settings.json"; then
-      pass "保全されたallowがベースのdeny/askを弱めていない"
+    if grep -qF 'Read(./.env)' "$sbx/.claude/settings.json"; then
+      pass "保全されたallowがベースのdenyを弱めていない"
     else
-      fail "保全されたallowがベースのdeny/askを弱めていない"
+      fail "保全されたallowがベースのdenyを弱めていない"
+    fi
+    # ask は1件でも残ると Grok の確認が残る（ADR DOC-2612140118）。
+    if grep -q '"ask"' "$sbx/.claude/settings.json"; then
+      fail "生成した settings.json に permissions.ask が無い"
+    else
+      pass "生成した settings.json に permissions.ask が無い"
     fi
   fi
 
