@@ -40,22 +40,21 @@
   - `git reset --hard` / `git clean` / 裸の `git push --force`（lease なし）は、
     ブランチを問わず引き続き人間の承認が要る
   - `claude/hooks/git-guard.sh`（PreToolUse フック。ADR
-    [DOC-2609121719](docs/adr/DOC-2609121719_git-operation-permission-policy.md)
-    参照）が機械的に担保するのは、**`gh pr merge` の base が保護ブランチかどうか**と、
-    保護ブランチ向きのときの**リモートの base 上の宣言（opt-in）の有無**
-    （`.claude/pr-review.yml` の `default_branch_merge: auto`。ADR
-    [DOC-2611261545](docs/adr/DOC-2611261545_default-branch-merge-opt-in.md) 参照）だけ
-    である。宣言が無い・確認できないときは `deny` のまま（dotfiles 自身は宣言しない）。
-    base も宣言も PR 側・リモート側の属性でコマンド文字列に現れず、
-    `permissions` のグロブで表現できないため。承認・CI green・「待て」の確認はフックの
-    対象外でスキル側の責務。`main`/`master` への `git push` は
-    `claude/settings.json` の `permissions.ask` グロブが受け持つ。
+    [DOC-2609121719](docs/adr/DOC-2609121719_git-operation-permission-policy.md) /
+    [DOC-2612140118](docs/adr/DOC-2612140118_permission-rules-to-hooks.md)
+    参照）が機械的に担保するのは、次の2つだけである。
+    **保護ブランチ向きの `gh pr merge`** は、リモートの base 上の宣言（opt-in。
+    `.claude/pr-review.yml` の `default_branch_merge: auto`。ADR
+    [DOC-2611261545](docs/adr/DOC-2611261545_default-branch-merge-opt-in.md)）が無い・確認できなければ
+    `deny`（dotfiles 自身は宣言しない）。**`main`/`master` への `git push`** は、宛先が確定できれば
+    Claude では `ask`、Grok では `deny`。`git reset --hard` / `git clean` / 裸の `git push --force` を
+    名指しで止める層は無い（承認が要るという上の規則は変わらない）。承認・CI green・「待て」の確認は
+    フックの対象外でスキル側の責務。
     **それ以外——`git pull` を AI の判断で使わないこと・孫→傘のマージをレビュー承認済みPRに
     限ること・ローカルの `git merge` の向き先——はフックの対象外であり、
     この文言だけが歯止め。** フックは判定できない入力に対して何も言わない
-    （`ask` に倒さない）。また `permissions.allow` を返しても `ask` / `deny` を
-    上書きできない（制限を足すだけ）ため、`claude/settings.json` 側の
-    `ask` / `allow` パターンと矛盾がないか合わせて確認すること
+    （`ask` に倒さない）。`claude/settings.json` に `permissions.ask` / `deny` は置かない（Grok が読み、
+    確認が出続けるため）。秘密ファイルの読み書きは `claude/hooks/secret-guard.sh` が `deny` する。フックの `allow` は auto mode の分類器も飛ばすので、広げるときは注意する
 
   すべての不可逆操作の前に、この節のルールを照合すること。ただし**この節の禁止は
   「AI が自分の判断で先回りして行わない」ためのものであり、人間が明示的に指示した

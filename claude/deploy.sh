@@ -84,6 +84,10 @@ fi
 # が未作成でも問題ない。
 symlink_backup "$DOTFILES_DEPLOY_SRC/claude/hooks/git-guard.sh" "$CLAUDE_DIR/hooks/git-guard.sh" || FAIL=1
 
+# --- Symlink secret-guard.sh (PreToolUse hook。秘密ファイルの読み書きを止める) ---
+# 共有の字句解析 shell_lex.py は symlink しない。フックが実体の隣から読む。
+symlink_backup "$DOTFILES_DEPLOY_SRC/claude/hooks/secret-guard.sh" "$CLAUDE_DIR/hooks/secret-guard.sh" || FAIL=1
+
 # --- Symlink compact-reminder.sh (PostToolUse hook) ---
 # git-guard.sh と同じ理由でファイル単位。実装の孫（OCW_ROLE=implementer）にだけ働く。
 symlink_backup "$DOTFILES_DEPLOY_SRC/claude/hooks/compact-reminder.sh" "$CLAUDE_DIR/hooks/compact-reminder.sh" || FAIL=1

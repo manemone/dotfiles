@@ -4,6 +4,11 @@
 
 決定（2026-10-31）。傘 `review-post-classifier`（計画書 DOC-2610310309）の孫1 で決めた。
 
+**一部置き換え（2026-12-14）:** §2 の 2 のうち、`permissions.ask` で `gh api` の書き換えと
+`gh pr comment --edit-last` を確認に落とす部分は、ADR
+[DOC-2612140118](DOC-2612140118_permission-rules-to-hooks.md) で置き換えた（配布物に `ask` を置かない。
+`allow` は残る）。本文は当時の判断の記録として残す。
+
 ## 1. 背景
 
 2026-10-29 から、`pr-review-loop` のレビュー投稿・返信・スレッド解決が auto mode の分類器に

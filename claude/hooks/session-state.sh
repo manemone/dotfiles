@@ -157,5 +157,5 @@ PYEOF
 
 # ペイロードは stdin のまま python3 へ渡す（引数にすると大きい tool_response で E2BIG になりうる。
 # compact-reminder.sh と同じ理由）。python 側のコードは -c で渡す。
-STATE_ROOT="$STATE_ROOT" python3 -c "$PY_SRC" 2>/dev/null
+STATE_ROOT="$STATE_ROOT" python3 -I -c "$PY_SRC" 2>/dev/null
 exit 0

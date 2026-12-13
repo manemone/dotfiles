@@ -145,9 +145,7 @@ Claude Code の設定ファイル。以下の汎用設定を含む（マシン�
 | `switchModelsOnFlag` | `true` | フラグによるモデル切り替え |
 | `skipWorkflowUsageWarning` | `true` | ワークフロー警告スキップ |
 | `permissions.defaultMode` | `acceptEdits` | 権限のデフォルトモード |
-| `permissions.allow` | 分類器対策の狭いルール（9件） | `mkdir -p` / `chmod +x` / 一時ディレクトリの `rm -r` は auto mode の分類器待ちになるため、`permissions` 側で即決させる（§3.5・ADR §3.3/§3.5）。`ocw self-compact *` は司令官・実装の孫が自分のペインへ `/compact` と続きの1通だけを送る専用コマンド（宛先は `$HERDR_PANE_ID` 固定。ADR DOC-2610130913） |
-| `permissions.deny` | セキュリティポリシー（24件） | `.env`, `.ssh`, `.aws`, API キー等へのアクセスをブロック |
-| `permissions.ask` | 危険コマンドパターン（57件） | `git push --force`, `rm -r /home*` 等の名指しした絶対パス, `sudo` 等の実行前に確認（§3.5参照） |
+| `permissions.allow` | 分類器対策の狭いルール（9件） | `mkdir -p` / `chmod +x` / 一時ディレクトリの `rm -r` は auto mode の分類器待ちになるため、`permissions` 側で即決させる（ADR DOC-2609121719 §3.3/§3.5）。`ocw self-compact *` は司令官・実装の孫が自分のペインへ `/compact` と続きの1通だけを送る専用コマンド（宛先は `$HERDR_PANE_ID` 固定。ADR DOC-2610130913） |
 | `statusLine` | `{"type":"command","command":"ocw-meter snapshot-quota"}` | Claude 利用枠(5時間枠・週間枠)のステータスバー表示。§3.4参照 |
 
 #### 3.2.1 学習した allow は deploy 越しに保全される
@@ -164,8 +162,8 @@ Claude Code が対話中に「今後確認しない」で `~/.claude/settings.js
 **保全されるのは `permissions.allow` だけ。** `ask` / `deny` / `hooks` /
 `additionalDirectories` などその他のキーは保全されない。理由は2つ:
 
-- 優先順位は `deny > ask > allow` なので、保全した `allow` が既存の `deny` / `ask` を
-  弱める心配が要らない。`ask` や `deny` まで保全すると、対話や `/permissions` で
+- 優先順位は `deny > ask > allow` なので、保全した `allow` がフックの `deny` や machine 設定の
+  `deny` / `ask` を弱める心配が要らない。`ask` や `deny` まで保全すると、対話や `/permissions` で
   一時的・誤って足された `ask` が deploy のたびに引き継がれ続けてしまう
   （実際に一度これが起きた。§2の「⚠️ 重要」参照）
 - `hooks` や `additionalDirectories` のようなマシン固有の恒久設定は、
@@ -295,41 +293,43 @@ statusLine が描画のたびに呼ばれても書き込みが肥大しない。
 （**次回 `./deploy-all.sh` 実行時に `claude/settings.json` の内容で再度上書きされる**ので、
 恒久的に無効化したい場合はリポジトリ側の `claude/settings.json` から `statusLine` を削除すること）。
 
-### 3.5 git-guard フック — `gh pr merge` の base と、保護ブランチ向きの宣言だけを見る最小ガード
+### 3.5 git-guard フック — 保護ブランチへの `gh pr merge` と `git push` を見る最小ガード
 
 `~/.claude/hooks/git-guard.sh`（`claude/hooks/git-guard.sh` から symlink される
-PreToolUse フック）が担保するのは次の点だけである。
+PreToolUse フック）が担保するのは次の2つだけである。
 
-> `gh pr merge` のマージ先（base）が `main` / `master` なら **deny**。ただし、リモートの base 上の
-> `.claude/pr-review.yml` に `default_branch_merge: auto` の宣言（リポごとの opt-in）があれば **allow**。
-> 宣言が無い・確認に失敗したときは deny のまま。
+> 1. `gh pr merge` のマージ先（base）が `main` / `master` なら **deny**。ただし、リモートの base 上の
+>    `.claude/pr-review.yml` に `default_branch_merge: auto` の宣言（リポごとの opt-in）があれば通す。
+>    宣言が無い・確認に失敗したときは deny のまま。
+> 2. 宛先が `main` / `master` と確定できる `git push` は、Claude では **ask**、Grok では **deny**。
 
 Grok も `~/.claude/settings.json` のこのフックを実行するので、Grok のシェル実行
 （`tool_name` が `run_terminal_command`）も同じように判定する。ただし Grok の対話では、
 信頼していないフォルダだと自分のフックも動かない（[grok/README.md](../grok/README.md)）。
 
 承認・CI green・人間の「待て」の確認はフックに持ち込まず、スキル（`pr-review-loop`）の責務である。
-宣言の設計は ADR [DOC-2611261545](../docs/adr/DOC-2611261545_default-branch-merge-opt-in.md)。
+宣言の設計は ADR [DOC-2611261545](../docs/adr/DOC-2611261545_default-branch-merge-opt-in.md)、push の判定と
+`permissions.ask` を無くした理由は ADR [DOC-2612140118](../docs/adr/DOC-2612140118_permission-rules-to-hooks.md)。
 
 **それ以外は何も言わない。判定できない入力も何も言わない**（`ask` に倒さない）。
 設計の根拠・破棄した初版の設計・受け入れた残余リスクは ADR
 [DOC-2609121719](../docs/adr/DOC-2609121719_git-operation-permission-policy.md)
 を参照。
 
-**なぜ `gh pr merge` だけなのか:** 不可逆なのはリモートを書き換える操作だけであり、
-そのうち `git push` は対象がコマンド文字列に現れるため `permissions.ask` のグロブで
-表現できる。base は PR 側の属性でコマンド文字列に現れないため、`gh pr merge` だけが
-グロブで表現できずフックを要する。ローカルの `git merge` は push しなければ巻き戻せる。
-
 **判定表:**
 
 | 対象コマンド | 判定 |
 |---|---|
-| `gh pr merge`（PR 番号 / URL / 省略＝現ブランチ）で base が `main`/`master`、宣言あり | **allow** |
-| 同じく base が `main`/`master`、宣言なし（404・キー無し・値が `auto` 以外）または確認の失敗 | **deny** |
-| `gh pr merge` で base がそれ以外だと確定できた | **allow**（孫→傘のマージを無音で通す） |
-| `gh pr merge` だが base を解決できない（`gh` 実行失敗・PR 不明・解釈不能） | **何も言わない** |
-| 上記以外のすべて（`git push` / `git merge` / `chmod` / `rm` / 連結コマンド / `git -C` …） | **何も言わない** |
+| `gh pr merge`（PR 番号 / URL / 省略＝現ブランチ）で base が `main`/`master`、宣言なし（404・キー無し・値が `auto` 以外）または確認の失敗 | **deny** |
+| `git push` の宛先（refspec の右側・削除を含む）が `main`/`master` | Claude は **ask**、Grok は **deny** |
+| `git push`（refspec 無し / `HEAD`）で、今のブランチの push 先が `main`/`master` | 同上 |
+| `gh pr merge` が1つで、base が `main`/`master` でない（か宣言あり）かつ、ほかが傘のマージの手順の形 | **allow** |
+| 上記以外のすべて（作業ブランチへの push、解決できない base、読めない宛先、`rm` を連結した `gh pr merge` …） | **何も言わない** |
+
+「傘のマージの手順の形」は、`cd`、`gh pr view` / `list` / `checks`、`git fetch` / `merge --ff-only` /
+`log` / `status` / `diff`、表示だけのコマンドで、ファイルへのリダイレクトが無いもの。コマンドの文字列に `$(`・
+バッククォート・`${`・`$'`・`<(`・`>(`・`<<`・`((`・`#` があれば、引用符の中でも `allow` にしない。
+`allow` はコマンド全体に効き、auto mode の分類器も飛ばすため（ADR DOC-2612140118 §2.3）。
 
 `-R` / `--repo` は `gh pr view` 側へ引き継ぐ（別リポジトリの PR を手元のブランチ
 構成で判定しないため）。宣言は `gh pr view` が返す PR の URL のリポから `gh api` で読む
@@ -337,26 +337,13 @@ Grok も `~/.claude/settings.json` のこのフックを実行するので、Gro
 宣言の読み取り 8 秒で、フックの `timeout` は 25 秒。`--repo` は `gh pr` の inherited flag なので、`gh` の直後
 （`gh -R o/r pr merge 7`）と `pr merge` の後ろ（`gh pr merge 7 -R o/r`）の両方を見る。
 
-拾う `gh` は**コマンド位置にあるものだけ**（行頭、または直前が `&&` / `||` / `;` /
-`|` / `do` / `then` などのトークン）。この判定にはヒアドキュメント本文の除去・
-行単位のトークン化・`punctuation_chars` 付き lexer の3つが揃って必要で、1つでも
-欠けると「ただのファイル書き込みが `deny` される」か「改行区切り・`;` 密着形の
-`gh pr merge` を素通りさせる」のどちらかが出る（ADR §3.1）。
+拾う `gh` / `git` は**コマンド位置にあるものだけ**（区切りや `do` / `then` の直後。環境変数の代入や
+`timeout` などは飛ばす）。引用符をまたぐ行は1つにまとめ、ヒアドキュメントの本文と行コメントは落とすので、
+コミットメッセージに `git push origin master` と書いただけでは止まらない（ADR DOC-2612140118 §2.4）。
+refspec 無しの push は、同じコマンドの手前に `cd` や `git checkout` があると判定しない。
 
-**`main`/`master` への `git push` は `claude/settings.json` の `permissions.ask` が
-受け持つ**。空白区切りの裸のブランチ名（`Bash(git push * main*)` /
-`Bash(git push * master*)`）に加えて、コロン区切りの refspec と完全参照
-（`Bash(git push *:master*)` / `Bash(git push *heads/master*)` ほか）も拾う。
-**後者が無いと `git push origin HEAD:master` がどの層からも漏れる**（`master` の
-直前が空白でないため前者に一致しない）。裸の force 系4パターンも従来どおり `ask`。
-`--force-with-lease` はどのパターンにも一致しないため、傘・孫ブランチへの
-force push は無音で通る。**`Bash(git push *--force*)` のように空白を挟まない
-パターンを置くと `--force-with-lease` まで拾って autopilot が止まる。置かないこと。**
-
-`chmod +x` と一時ディレクトリの `rm -r` は、初版ではフックが判定していたが、対象パスが
-コマンド文字列に現れるため `permissions.allow` の狭いグロブ（`Bash(chmod +x *)` /
-`Bash(rm -r* /tmp/tmp.*)` / `Bash(rm -r* /tmp/claude-*)`）へ移した。`ask` は `allow` に
-優先するため、絶対パス・ホーム配下への `chmod`/`rm -r` は従来どおり止まる。
+`chmod +x` と一時ディレクトリの `rm -r` は、`permissions.allow` の狭いグロブ（`Bash(chmod +x *)` /
+`Bash(rm -r* /tmp/tmp.*)` / `Bash(rm -r* /tmp/claude-*)`）で通す。
 
 **無効化したいとき:**
 
@@ -364,8 +351,8 @@ machine 設定（`settings.machine.json`）の `hooks` は配布物の `hooks` �
 machine 設定からは無効化できない（`"PreToolUse": []` を書いても配布物のエントリは残る）。
 無効化したい場合は、リポジトリ側の `claude/settings.json` から `hooks.PreToolUse` の該当エントリを削除する。
 
-無効化すると、**AI が `main`/`master` への PR をマージすることを機械的に止める手段が
-無くなる**（`gh pr merge` は `permissions` のグロブで表現できないため保険が無い）。
+無効化すると、**AI が `main`/`master` への PR をマージすること・push することを機械的に止める手段が
+無くなる**（`permissions.ask` は配らないため保険が無い）。
 線引きの一次的な担保はルート `AGENTS.md` の最重要ルールであり、フックはその機械的な
 裏打ちにすぎないが、無人運転中はその裏打ちが唯一の歯止めになることに注意すること。
 
@@ -388,6 +375,30 @@ PostToolUse フック）は、**`OCW_ROLE=implementer` のペインでだけ**�
 
 無効化するには、リポジトリ側の `claude/settings.json` から `hooks.PostToolUse` の該当エントリを削除する
 （machine 設定の `hooks` は連結されるので、machine 設定からは無効化できない。§3.5・§4.3）。
+
+### 3.7 secret-guard フック — 秘密ファイルの読み書きを止める
+
+`~/.claude/hooks/secret-guard.sh`（PreToolUse フック）は、次のファイルを読み書きする呼び出しに **deny** を返す
+（Claude・Grok 共通）。以前 `permissions.deny` で配っていた範囲と同じで、ルールをフックに移した理由は
+ADR [DOC-2612140118](../docs/adr/DOC-2612140118_permission-rules-to-hooks.md) §5。
+
+- 作業ディレクトリと、会話を始めたディレクトリの直下: `.env`・`.env.*`・`secrets/` 配下・`config/master.key`・`config/credentials*.yml.enc`
+- ホーム: `~/.ssh/`・`~/.aws/`・`~/.config/deepseek/`・`~/.config/opencode/`・`~/.config/gh/` の配下、
+  `~/.git-credentials`・`~/.netrc`
+
+| 呼び出し | 判定 |
+|---|---|
+| ファイルツール（読み取り・編集・検索・削除）に渡したパスが対象 | **deny** |
+| シェルで中身を読み書きするコマンド（`cat`・`grep`・`sed`・`cp`・`tee` など）の引数やリダイレクトの相手が対象 | **deny** |
+| 文字列として出るだけ（`echo .env >> .gitignore`、コミットメッセージ、検索語） | 何も言わない |
+| 中身を出さない操作（`ls`・`ssh -i`・`test -f`・`git check-ignore`・`source`） | 何も言わない |
+| 触るファイルが分からない（変数で渡す、`grep -r x .`、`python -c`、`cd` のあとの相対パス） | 何も言わない |
+
+`..` をたたんだパスと symlink を解決したパスの両方で比べる。コマンドの字句解析は `git-guard.sh` と共有の
+`claude/hooks/shell_lex.py`（symlink せず、フックが実体の隣から読む）。テストは `tests/secret_guard_test.sh`。
+
+`deny` ルールより確実さは落ちる（フックが失敗したとき、python3 が無いとき、Grok で信頼していないフォルダを
+開いたときは効かない）。見落とす形は ADR DOC-2612140118 §5.4。
 
 ## 4. Customization — マシン固有設定の追加
 
@@ -470,7 +481,9 @@ cd ~/.dotfiles && ./deploy-all.sh --only claude
 
 マージの仕組み:
 - `settings.json`（ベース）の上に `settings.machine.json` を shallow merge
-- `permissions` 内のリストキー（`allow`, `deny`, `ask`）は**結合**（重複除去、machine 側の項目が末尾に追加）
+- `permissions` 内のリストキー（`allow`, `deny`, `ask`）は**結合**（重複除去、machine 側の項目が末尾に追加）。
+  ただし配布物は `ask` / `deny` を持たない。**machine 設定に1件でも足すと、そのマシンの Grok に確認が戻る**
+  （ADR DOC-2612140118。空のリスト `[]` は影響しない）
 - `autoMode` 内のリストキー（`allow`, `soft_deny`, `hard_deny`, `environment`）も**結合**（重複除去、machine 側の項目が末尾に追加）。machine 側からは、配布物の許可の文や先頭の `"$defaults"` を取り除けない（生成物 `~/.claude/settings.json` を直接編集して消しても、次の deploy で配布物の内容に戻る。恒久的に外すには、配布物 `claude/settings.json` 側を変える）
 - `hooks` はイベント名ごとに**結合**（JSON として等しいエントリは重複除去、machine 側のエントリが末尾に追加。§4.3）。machine 側からは配布物のフックを取り除けない（配布物が持つイベントに `null` などの配列でない値を書いても、`hooks` 自体を `null` にしても無視される）
 - それ以外のキーは machine 側の値で上書き
