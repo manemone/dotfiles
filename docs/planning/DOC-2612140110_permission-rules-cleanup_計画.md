@@ -19,7 +19,7 @@ dotfiles が配る `ask`（63件）と `deny`（24件）のせいで、権限の
 
 | 孫 | ブランチ | 内容 | 状況 |
 |---|---|---|---|
-| 1 | `prc-01-push-guard` | `git-guard.sh` に `main` / `master` への `git push` の判定を足し、`permissions.ask` を消す。ADR | 🔄 実装中 |
+| 1 | `prc-01-push-guard` | `git-guard.sh` に `main` / `master` への `git push` の判定を足し、`permissions.ask` を消す。ADR | ✅ PR #274 マージ済 |
 | 2 | `prc-02-secret-guard` | 秘密ファイルのフックを足し、`permissions.deny` を消す。Grok で切り分けを取り直す | ⬜ 待機中 |
 
 依存: 孫2 は孫1 のマージ後に spawn する（どちらも `claude/settings.json`・`claude/README.md`・`AGENTS.md`・
@@ -268,8 +268,10 @@ Claude の側でも、auto mode では分類器が判定するので、今の `a
 
 ### 字句解析の共有
 
-`git-guard.sh` の `lex` / `tokenize_line` / `heredoc_delimiter` / `command_lines` を `claude/hooks/` の python ファイルに出し、両方の
-フックから使う。`$HOME` へは `.sh` だけを symlink し、python 側はフックの実体のパス（`os.path.realpath`）から隣のファイルを
+孫1 が `git-guard.sh` の字句解析を作り直した（ADR DOC-2612140118 §2.4）。コマンドの文字列を区切りごとの語とリダイレクトに
+分けるまでの部分（`scan`・`scan_span`・`heredoc_at`・`lex`・`split_redirects`・`parse_command`・`program_words` など）を
+`claude/hooks/` の python ファイルに出し、両方のフックから使う。解析そのものは作り込まない。読める書き方の範囲は設計1
+「どこまで読むか」と同じで、珍しい形で見落とすのは受け入れて ADR に書く。`$HOME` へは `.sh` だけを symlink し、python 側はフックの実体のパス（`os.path.realpath`）から隣のファイルを
 読む。作業ツリーと世代ディレクトリに `__pycache__` を作らない（`sys.dont_write_bytecode`）。読み込めないときは何も言わずに
 抜ける。`tests/git_guard_test.sh` がそのまま通ることを、切り出しで動きが変わっていないことの証拠にする。
 
@@ -303,6 +305,8 @@ push が拒否されることを確かめる。Grok の使用量を少し使う�
   読むかを設計1 で決めていなかったためなので、司令官が線引きを足した（設計1「どこまで読むか」）
 - 2026-12-14: ラウンド3・4 で、コメントではない `#` の読み違えが続けて見つかった。見分けるのをやめ、`#` を含むコマンドには一律で
   `allow` を返さないことにした。過去30日の `gh pr merge` を含むコマンドのうち、ほかの条件で外れない574件で `#` を含むのは13件
+- 2026-12-14: 孫1（PR #274）をマージし、`tests/git_guard_test.sh`・`tests/deploy_smoke.sh`・`bin/tests` の全件と lint・
+  `./deploy-all.sh --dry-run` を傘ブランチで確認。設計2 の「字句解析の共有」を、孫1 の実装に合わせて書き直した
 
 ## 最終 PR で人間に確認すること
 
