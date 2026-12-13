@@ -143,6 +143,8 @@ done <<'EOF'
 echo .env >> .gitignore
 git commit -m "~/.ssh の扱い"
 grep -n '.env' .gitignore
+grep -r --exclude=.env --exclude-dir secrets x .
+rsync -a --exclude .env src/ host:/tmp/
 grep -e .env README.md
 sed -n '/secrets/p' README.md
 jq '.credentials' package.json

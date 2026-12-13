@@ -85,6 +85,8 @@ PATTERN_FIRST = {
     "grep": GREP, "egrep": GREP, "fgrep": GREP, "zgrep": GREP, "rg": GREP,
     "sed": SED, "awk": AWK, "gawk": AWK, "mawk": AWK, "jq": JQ, "yq": JQ,
 }
+# 値が除外・絞り込みの名前であるオプション。読み書きするファイルではない。
+FILTERS = {"--exclude", "--exclude-dir", "--include"}
 # 名前と値の2語を取る jq のオプション。値がファイルのものは True。
 JQ_PAIRS = {"--arg": False, "--argjson": False, "--slurpfile": True, "--rawfile": True}
 
@@ -152,6 +154,9 @@ def file_arguments(program, args):
             options = False
         elif options and arg.startswith("-") and len(arg) > 1:
             name, eq, value = arg.partition("=")
+            if name in FILTERS:
+                i += not eq
+                continue
             if spec is JQ and name in JQ_PAIRS:
                 if JQ_PAIRS[name]:
                     files += args[i + 1 : i + 2]
