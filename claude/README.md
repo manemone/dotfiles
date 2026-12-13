@@ -382,7 +382,7 @@ PostToolUse フック）は、**`OCW_ROLE=implementer` のペインでだけ**�
 （Claude・Grok 共通）。以前 `permissions.deny` で配っていた範囲と同じで、ルールをフックに移した理由は
 ADR [DOC-2612140118](../docs/adr/DOC-2612140118_permission-rules-to-hooks.md) §5。
 
-- 作業ディレクトリ直下: `.env`・`.env.*`・`secrets/` 配下・`config/master.key`・`config/credentials*.yml.enc`
+- 作業ディレクトリと、会話を始めたディレクトリの直下: `.env`・`.env.*`・`secrets/` 配下・`config/master.key`・`config/credentials*.yml.enc`
 - ホーム: `~/.ssh/`・`~/.aws/`・`~/.config/deepseek/`・`~/.config/opencode/`・`~/.config/gh/` の配下、
   `~/.git-credentials`・`~/.netrc`
 

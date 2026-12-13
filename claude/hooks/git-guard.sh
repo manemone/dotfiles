@@ -49,7 +49,7 @@ esac
 # のは事実だが、判定できないことを理由に人間を呼ぶのは上記のとおり破棄した方針。
 command -v python3 >/dev/null 2>&1 || exit 0
 
-GUARD_HOOK_PATH="$0" GIT_GUARD_PROTECTED_BRANCHES="$GIT_GUARD_PROTECTED_BRANCHES" python3 - "$INPUT" <<'PYEOF'
+GUARD_HOOK_PATH="$0" GIT_GUARD_PROTECTED_BRANCHES="$GIT_GUARD_PROTECTED_BRANCHES" python3 -I - "$INPUT" <<'PYEOF'
 import json
 import os
 import re

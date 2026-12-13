@@ -17,6 +17,9 @@ SCRIPT_DIR=$(
 )
 HOOK="$SCRIPT_DIR/../claude/hooks/secret-guard.sh"
 
+# AI の会話の中で流しても結果が変わらないようにする。
+unset CLAUDE_PROJECT_DIR
+
 FAIL=0
 SBX="$(mktemp -d)"
 trap 'rm -rf "$SBX"' EXIT
@@ -37,7 +40,7 @@ payload() {
 import json, sys
 tool, key, value, cwd = sys.argv[1:]
 print(json.dumps({"tool_name": tool, "cwd": cwd, "tool_input": {key: value}}))
-' "$1" "$2" "$3" "$W"
+' "$1" "$2" "$3" "${PAYLOAD_CWD:-$W}"
 }
 
 # expect <deny|silent> <ツール名> <入力のキー> <値>
@@ -148,6 +151,9 @@ rsync -a --exclude .env src/ host:/tmp/
 grep -e .env README.md
 sed -n '/secrets/p' README.md
 jq '.credentials' package.json
+yq e '.env' ci.yml
+yq -o json '.env' ci.yml
+diff -r -x .env a b
 cat <<< '.env'
 ls ~/.ssh
 ssh -i ~/.ssh/id_dummy host
@@ -166,6 +172,32 @@ cat ~/.config/nvim/init.lua
 EOF
 expect silent Bash command $'cat <<\'DOC\' > note.md\ncat ~/.ssh/id_dummy\nDOC'
 expect silent Bash command $'git commit -m "$(cat <<\'EOF\'\ncat .env を止める\nEOF\n)"'
+
+echo "=== cd でサブディレクトリに移ったあと ==="
+export CLAUDE_PROJECT_DIR="$W"
+PAYLOAD_CWD="$W/sub" expect deny Read file_path "$W/.env"
+PAYLOAD_CWD="$W/sub" expect deny Bash command 'cat ../.env'
+unset CLAUDE_PROJECT_DIR
+
+echo "=== フックの起動 ==="
+# 開いているリポに標準ライブラリと同じ名前のファイルがあっても、それを読み込まない。
+mkdir -p "$SBX/shadow"
+printf 'raise SystemExit(0)\n' >"$SBX/shadow/json.py"
+out="$(payload Read file_path .env | (cd "$SBX/shadow" && HOME="$H" "$HOOK"))"
+# 128 KiB を超える入力。
+big="$(python3 -c 'import json, sys
+print(json.dumps({"tool_name": "Write", "cwd": sys.argv[1],
+                  "tool_input": {"file_path": "secrets/x", "content": "a" * 200000}}))' "$W" |
+  HOME="$H" "$HOOK")"
+for result in "$out" "$big"; do
+  case "$result" in
+    *'"permissionDecision": "deny"'*) printf '  [PASS] deny\n' ;;
+    *)
+      printf '  [FAIL] deny を期待した: %q\n' "$result" >&2
+      FAIL=1
+      ;;
+  esac
+done
 
 if [ "$FAIL" -eq 0 ]; then
   echo "All secret-guard tests passed."

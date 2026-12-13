@@ -25,7 +25,10 @@ esac
 # python3 が無ければ何も言わない。
 command -v python3 >/dev/null 2>&1 || exit 0
 
-GUARD_HOOK_PATH="$0" python3 - "$INPUT" <<'PYEOF'
+# 入力は stdin で渡す。引数1つで渡すと、`Write` の本文が 128 KiB を超えたとき exec が
+# 失敗する。`-I` は、開いているリポの `json.py` などを読み込ませないため。
+PY_SRC="$(
+  cat <<'PYEOF'
 import fnmatch
 import json
 import os
@@ -41,7 +44,8 @@ try:
 except Exception:
     sys.exit(0)
 
-# 守る対象はこの2つの表がすべて。作業ディレクトリ直下からの相対と、ホームからの相対。
+# 守る対象はこの2つの表がすべて。作業ディレクトリ（と会話を始めたディレクトリ）直下
+# からの相対と、ホームからの相対。
 CWD_FILES = (".env", ".env.*", "config/master.key", "config/credentials*.yml.enc")
 CWD_DIRS = ("secrets",)
 HOME_DIRS = (".ssh", ".aws", ".config/deepseek", ".config/opencode", ".config/gh")
@@ -57,7 +61,7 @@ SHELL_TOOLS = ("Bash", "Shell", "run_terminal_command")
 READERS = {
     name: set()
     for name in (
-        "base32 base64 bat cat cp diff emacs hexdump less more mv nano nl nvim od "
+        "base32 base64 bat cat cp emacs hexdump less more mv nano nl nvim od "
         "paste sort strings tac tee truncate uniq vi vim xxd"
     ).split()
 }
@@ -67,6 +71,7 @@ READERS.update(
         "tail": {"-n", "-c"},
         "cut": {"-d", "-f", "-c", "-b"},
         "rsync": {"-e"},
+        "diff": {"-x"},
         "scp": {"-i", "-o", "-P", "-F", "-J"},
     }
 )
@@ -81,9 +86,16 @@ GREP = (
 SED = ({"-e", "--expression", "-f", "--file"}, {"-f", "--file"}, set())
 AWK = ({"-f", "--file"}, {"-f", "--file"}, {"-v", "-F", "--assign"})
 JQ = ({"-f", "--from-file"}, {"-f", "--from-file"}, {"--indent"})
+YQ = (
+    {"--from-file"},
+    {"--from-file"},
+    {"--indent", "-I", "-o", "--output-format", "-p", "--input-format", "-f"},
+)
+# フィルタの前に置ける yq のサブコマンド。
+YQ_COMMANDS = ("e", "eval", "ea", "eval-all")
 PATTERN_FIRST = {
     "grep": GREP, "egrep": GREP, "fgrep": GREP, "zgrep": GREP, "rg": GREP,
-    "sed": SED, "awk": AWK, "gawk": AWK, "mawk": AWK, "jq": JQ, "yq": JQ,
+    "sed": SED, "awk": AWK, "gawk": AWK, "mawk": AWK, "jq": JQ, "yq": YQ,
 }
 # 値が除外・絞り込みの名前であるオプション。読み書きするファイルではない。
 FILTERS = {"--exclude", "--exclude-dir", "--include"}
@@ -91,6 +103,7 @@ FILTERS = {"--exclude", "--exclude-dir", "--include"}
 JQ_PAIRS = {"--arg": False, "--argjson": False, "--slurpfile": True, "--rawfile": True}
 
 HOME = os.path.expanduser("~")
+PROJECT_DIR = os.environ.get("CLAUDE_PROJECT_DIR")
 HOME_RE = re.compile(r"^(~|\$HOME|\$\{HOME\})(?=/|$)")
 
 
@@ -123,7 +136,8 @@ def is_secret(path, cwd, moved=False):
             return True
         if any(target == os.path.realpath(os.path.join(HOME, f)) for f in HOME_FILES):
             return True
-        for base in forms(cwd) if cwd else ():
+        # `cwd` は会話の中の `cd` に付いて動くので、会話を始めたディレクトリも基準にする。
+        for base in {f for d in (cwd, PROJECT_DIR) if d for f in forms(d)}:
             rel = os.path.relpath(target, base)
             if any(under(rel, d) for d in CWD_DIRS):
                 return True
@@ -146,6 +160,8 @@ def file_arguments(program, args):
             return []
     else:
         gives, takes_file, skips = spec
+        if spec is YQ and args[:1] and args[0] in YQ_COMMANDS:
+            args = args[1:]
     files, i, needs_pattern, options = [], 0, spec is not None, True
     while i < len(args):
         arg = args[i]
@@ -202,7 +218,7 @@ def secret_in_command(command, cwd):
 
 def main():
     try:
-        payload = json.loads(sys.argv[1])
+        payload = json.loads(sys.stdin.buffer.read())
         tool = payload.get("tool_name")
         tool_input = payload.get("tool_input") or {}
         cwd = payload.get("cwd") or None
@@ -232,3 +248,7 @@ def main():
 
 main()
 PYEOF
+)"
+
+printf '%s' "$INPUT" | GUARD_HOOK_PATH="$0" python3 -I -c "$PY_SRC"
+exit 0

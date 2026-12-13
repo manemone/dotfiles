@@ -129,6 +129,8 @@ Grok CLI は `~/.claude/settings.json` の `permissions` を読む。Grok を al
   出さない操作（`ls`・`ssh -i`・`source` など）、触るファイルが分からない形には何も言わない
 - `cd` のあとの相対パスは、どこを指すか分からないので判定しない（`~` と絶対パスは判定する）
 - パスは `..` をたたんだものと、symlink を解決したものの両方で比べる
+- 作業ディレクトリ直下の対象は、`cwd` と会話を始めたディレクトリ（`CLAUDE_PROJECT_DIR`。Grok も全フックに渡すと
+  ドキュメントにある）の両方を基準に比べる。`cwd` は会話の中の `cd` に付いて動くため
 
 ### 5.2 字句解析の共有
 
@@ -137,6 +139,9 @@ Grok CLI は `~/.claude/settings.json` の `permissions` を読む。Grok を al
 
 シェルの呼び出しは、守る対象の字面（`.env`・`.ssh` など）が入力に無ければ python を起動しない。ファイルツールは、
 名前に字面が出ない symlink も見るので常に起動する。
+
+`claude/hooks/` のフックは python を `-I` で起動する。付けないと、開いているリポの `json.py` などを標準ライブラリの
+代わりに実行する。`secret-guard.sh` は `Write` の本文を受けるので、入力を引数でなく stdin で渡す。
 
 ### 5.3 Grok の実測（2026-12-14、Grok 2.0.21）
 
