@@ -55,6 +55,12 @@ Grok は `managed_config.toml` を `config.toml` より下の層として読む�
 > 引き続き効く（ただし信頼していないフォルダの対話ではフックが動かない。§3.3）。確認を出したい
 > マシンでは §3.2 のように上書きする。
 
+dotfiles が配る `~/.claude/settings.json` に `permissions.ask` / `deny` は無い。Grok はこのルールを読むと、
+ルールと照合できないコマンド（`$(...)`・制御構文・再帰検索など）まで確認に回すため。`main` / `master` への
+push と秘密ファイルは、フックが拒否する（[claude/README.md](../claude/README.md) §3.5・§3.7）。
+**`settings.machine.json` に `ask` / `deny` を1件でも足すと、Grok の確認が戻る。** 自前の
+`.claude/settings.json` に持つリポでも同じ。
+
 状態行に利用枠の残りは出せない。会話中の `/usage`、またはシェルの `grok usage` で見る。
 
 先頭行は dotfiles が書いた印。印の無い `managed_config.toml`（組織の設定が同期されたもの、手で作った

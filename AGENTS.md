@@ -53,8 +53,8 @@
     **それ以外——`git pull` を AI の判断で使わないこと・孫→傘のマージをレビュー承認済みPRに
     限ること・ローカルの `git merge` の向き先——はフックの対象外であり、
     この文言だけが歯止め。** フックは判定できない入力に対して何も言わない
-    （`ask` に倒さない）。`claude/settings.json` に `permissions.ask` は置かない（Grok が読み、
-    確認が出続けるため）。フックの `allow` は auto mode の分類器も飛ばすので、広げるときは注意する
+    （`ask` に倒さない）。`claude/settings.json` に `permissions.ask` / `deny` は置かない（Grok が読み、
+    確認が出続けるため）。秘密ファイルの読み書きは `claude/hooks/secret-guard.sh` が `deny` する。フックの `allow` は auto mode の分類器も飛ばすので、広げるときは注意する
 
   すべての不可逆操作の前に、この節のルールを照合すること。ただし**この節の禁止は
   「AI が自分の判断で先回りして行わない」ためのものであり、人間が明示的に指示した

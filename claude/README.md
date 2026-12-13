@@ -146,7 +146,6 @@ Claude Code の設定ファイル。以下の汎用設定を含む（マシン�
 | `skipWorkflowUsageWarning` | `true` | ワークフロー警告スキップ |
 | `permissions.defaultMode` | `acceptEdits` | 権限のデフォルトモード |
 | `permissions.allow` | 分類器対策の狭いルール（9件） | `mkdir -p` / `chmod +x` / 一時ディレクトリの `rm -r` は auto mode の分類器待ちになるため、`permissions` 側で即決させる（ADR DOC-2609121719 §3.3/§3.5）。`ocw self-compact *` は司令官・実装の孫が自分のペインへ `/compact` と続きの1通だけを送る専用コマンド（宛先は `$HERDR_PANE_ID` 固定。ADR DOC-2610130913） |
-| `permissions.deny` | セキュリティポリシー（24件） | `.env`, `.ssh`, `.aws`, API キー等へのアクセスをブロック |
 | `statusLine` | `{"type":"command","command":"ocw-meter snapshot-quota"}` | Claude 利用枠(5時間枠・週間枠)のステータスバー表示。§3.4参照 |
 
 #### 3.2.1 学習した allow は deploy 越しに保全される
@@ -163,8 +162,8 @@ Claude Code が対話中に「今後確認しない」で `~/.claude/settings.js
 **保全されるのは `permissions.allow` だけ。** `ask` / `deny` / `hooks` /
 `additionalDirectories` などその他のキーは保全されない。理由は2つ:
 
-- 優先順位は `deny > ask > allow` なので、保全した `allow` が既存の `deny` / `ask` を
-  弱める心配が要らない。`ask` や `deny` まで保全すると、対話や `/permissions` で
+- 優先順位は `deny > ask > allow` なので、保全した `allow` がフックの `deny` や machine 設定の
+  `deny` / `ask` を弱める心配が要らない。`ask` や `deny` まで保全すると、対話や `/permissions` で
   一時的・誤って足された `ask` が deploy のたびに引き継がれ続けてしまう
   （実際に一度これが起きた。§2の「⚠️ 重要」参照）
 - `hooks` や `additionalDirectories` のようなマシン固有の恒久設定は、
@@ -377,6 +376,30 @@ PostToolUse フック）は、**`OCW_ROLE=implementer` のペインでだけ**�
 無効化するには、リポジトリ側の `claude/settings.json` から `hooks.PostToolUse` の該当エントリを削除する
 （machine 設定の `hooks` は連結されるので、machine 設定からは無効化できない。§3.5・§4.3）。
 
+### 3.7 secret-guard フック — 秘密ファイルの読み書きを止める
+
+`~/.claude/hooks/secret-guard.sh`（PreToolUse フック）は、次のファイルを読み書きする呼び出しに **deny** を返す
+（Claude・Grok 共通）。以前 `permissions.deny` で配っていた範囲と同じで、ルールをフックに移した理由は
+ADR [DOC-2612140118](../docs/adr/DOC-2612140118_permission-rules-to-hooks.md) §5。
+
+- 作業ディレクトリ直下: `.env`・`.env.*`・`secrets/` 配下・`config/master.key`・`config/credentials*.yml.enc`
+- ホーム: `~/.ssh/`・`~/.aws/`・`~/.config/deepseek/`・`~/.config/opencode/`・`~/.config/gh/` の配下、
+  `~/.git-credentials`・`~/.netrc`
+
+| 呼び出し | 判定 |
+|---|---|
+| ファイルツール（読み取り・編集・検索・削除）に渡したパスが対象 | **deny** |
+| シェルで中身を読み書きするコマンド（`cat`・`grep`・`sed`・`cp`・`tee` など）の引数やリダイレクトの相手が対象 | **deny** |
+| 文字列として出るだけ（`echo .env >> .gitignore`、コミットメッセージ、検索語） | 何も言わない |
+| 中身を出さない操作（`ls`・`ssh -i`・`test -f`・`git check-ignore`・`source`） | 何も言わない |
+| 触るファイルが分からない（変数で渡す、`grep -r x .`、`python -c`、`cd` のあとの相対パス） | 何も言わない |
+
+`..` をたたんだパスと symlink を解決したパスの両方で比べる。コマンドの字句解析は `git-guard.sh` と共有の
+`claude/hooks/shell_lex.py`（symlink せず、フックが実体の隣から読む）。テストは `tests/secret_guard_test.sh`。
+
+`deny` ルールより確実さは落ちる（フックが失敗したとき、python3 が無いとき、Grok で信頼していないフォルダを
+開いたときは効かない）。見落とす形は ADR DOC-2612140118 §5.4。
+
 ## 4. Customization — マシン固有設定の追加
 
 `settings.json` にはマシン固有の設定（`permissions.allow`、`additionalDirectories`、`hooks`）が含まれていません。
@@ -458,7 +481,9 @@ cd ~/.dotfiles && ./deploy-all.sh --only claude
 
 マージの仕組み:
 - `settings.json`（ベース）の上に `settings.machine.json` を shallow merge
-- `permissions` 内のリストキー（`allow`, `deny`, `ask`）は**結合**（重複除去、machine 側の項目が末尾に追加）
+- `permissions` 内のリストキー（`allow`, `deny`, `ask`）は**結合**（重複除去、machine 側の項目が末尾に追加）。
+  ただし配布物は `ask` / `deny` を持たない。**machine 設定に1件でも足すと、そのマシンの Grok に確認が戻る**
+  （ADR DOC-2612140118。空のリスト `[]` は影響しない）
 - `autoMode` 内のリストキー（`allow`, `soft_deny`, `hard_deny`, `environment`）も**結合**（重複除去、machine 側の項目が末尾に追加）。machine 側からは、配布物の許可の文や先頭の `"$defaults"` を取り除けない（生成物 `~/.claude/settings.json` を直接編集して消しても、次の deploy で配布物の内容に戻る。恒久的に外すには、配布物 `claude/settings.json` 側を変える）
 - `hooks` はイベント名ごとに**結合**（JSON として等しいエントリは重複除去、machine 側のエントリが末尾に追加。§4.3）。machine 側からは配布物のフックを取り除けない（配布物が持つイベントに `null` などの配列でない値を書いても、`hooks` 自体を `null` にしても無視される）
 - それ以外のキーは machine 側の値で上書き
