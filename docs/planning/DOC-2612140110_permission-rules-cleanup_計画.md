@@ -19,7 +19,7 @@ dotfiles が配る `ask`（63件）と `deny`（24件）のせいで、権限の
 
 | 孫 | ブランチ | 内容 | 状況 |
 |---|---|---|---|
-| 1 | `prc-01-push-guard` | `git-guard.sh` に `main` / `master` への `git push` の判定を足し、`permissions.ask` を消す。ADR | ⬜ 待機中 |
+| 1 | `prc-01-push-guard` | `git-guard.sh` に `main` / `master` への `git push` の判定を足し、`permissions.ask` を消す。ADR | 🔄 実装中 |
 | 2 | `prc-02-secret-guard` | 秘密ファイルのフックを足し、`permissions.deny` を消す。Grok で切り分けを取り直す | ⬜ 待機中 |
 
 依存: 孫2 は孫1 のマージ後に spawn する（どちらも `claude/settings.json`・`claude/README.md`・`AGENTS.md`・
@@ -277,6 +277,7 @@ push が拒否されることを確かめる。Grok の使用量を少し使う�
 
 - 2026-12-14: 計画書を起草。司令官がブリーフに加えて決めたのは、孫を2本にすること、refspec 無しの push も今のブランチから
   判定すること、`gh pr merge` の `allow` の範囲を絞ること、秘密ファイルの範囲を今の24件から変えないこと
+- 2026-12-14: 孫1 を spawn。孫2 は孫1 のマージ待ち
 
 ## 最終 PR で人間に確認すること
 
