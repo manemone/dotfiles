@@ -3,7 +3,9 @@
 ## ステータス
 
 確定（2026-12-14）。ADR [DOC-2609121719](DOC-2609121719_git-operation-permission-policy.md) の §3.2
-（`git push` はグロブが受け持つ）と「`ask` を返す経路はフックに存在しない」を置き換える。
+（`git push` はグロブが受け持つ）と「`ask` を返す経路はフックに存在しない」を置き換える。ADR
+[DOC-2610310315](DOC-2610310315_review-post-write-procedure.md) の、`permissions.ask` で `gh api` の書き換えと
+`gh pr comment --edit-last` を確認に落とす決定も置き換える（§4）。
 
 §1〜§4 は `ask` の削除と `git push` の判定、§5 は秘密ファイルの `deny` をフックへ移す決定を扱う。
 
@@ -108,6 +110,12 @@ Grok CLI は `~/.claude/settings.json` の `permissions` を読む。Grok を al
 - Claude でも `git reset --hard`・`git clean`・裸の `git push --force` を名指しで止める層は無くなり、分類器
   （auto mode 以外では通常の確認）に任せる。`acceptEdits` で `allow` 済みの形は確認なしで通る。これらに人間の
   承認が要るという `AGENTS.md` の規則は変わらない
+- `gh api` 経由のマージ・ref の更新や削除（`*merge*`・`-X PUT` / `PATCH` / `DELETE`・`--method`）と、
+  `gh pr comment --edit-last` を確認に落としていた `ask` 6件（ADR DOC-2610310315）も無くなる。`git-guard.sh` は
+  `gh api` を見ないので、`gh api` で `master` を書き換える操作にはフックの歯止めが無い。`allow` に当たらない形は
+  分類器（auto mode 以外では通常の確認）に任せるが、`allow` の前置に当たる形は後ろに何を連ねても確認も分類器も
+  通らない（`gh api -X POST repos/manemone/…/reviews --input … -X PUT …` や、`gh pr comment … --body-file …
+  --edit-last`）。手順の形を守ることだけが歯止めになる
 - フックが失敗したとき、python3 が無いとき、Grok で信頼していないフォルダを開いたときは、push の歯止めも無い
 - `sh -c` の中、引用符の無いヒアドキュメント本文の中のコマンド置換、変数で組み立てた宛先、`--all` / `--mirror`、git の別名、`cd` のあとの refspec 無しの push は
   素通りする

@@ -27,7 +27,7 @@
 | なぜスキルを複数の AI エージェントへ配るようにしたかを知る | [adr/DOC-2608272128_skills-multi-agent-distribution.md](adr/DOC-2608272128_skills-multi-agent-distribution.md) | `skills/` の切り出し・配布先エージェントの決め方・却下した案 |
 | なぜ Codex / OpenCode のグローバル指示を `claude/CLAUDE.md` から配るようにしたかを知る | [adr/DOC-2609072334_codex-opencode-global-instructions-distribution.md](adr/DOC-2609072334_codex-opencode-global-instructions-distribution.md) | `codex/` `opencode/` の新設・単一ソース symlink 方式・却下した案 |
 | なぜ git 操作の許可ポリシーを今の形にしたかを知る | [adr/DOC-2609121719_git-operation-permission-policy.md](adr/DOC-2609121719_git-operation-permission-policy.md) | `main`/`master` へのマージだけを人間に残す線引きと、PreToolUse フックの担保範囲を `gh pr merge` の base 判定1点に絞った決定、却下した案 |
-| なぜ `permissions.ask` を配らず、`main`/`master` への push をフックで見るのかを知る | [adr/DOC-2612140118_permission-rules-to-hooks.md](adr/DOC-2612140118_permission-rules-to-hooks.md) | フックの `ask` と `allow` の実測、`allow` の範囲、素通りする形 |
+| なぜ `permissions.ask` / `deny` を配らず、`main`/`master` への push と秘密ファイルをフックで見るのかを知る | [adr/DOC-2612140118_permission-rules-to-hooks.md](adr/DOC-2612140118_permission-rules-to-hooks.md) | フックの `ask` と `allow` の実測、`allow` の範囲、`secret-guard.sh` の守る範囲、素通りする形 |
 | なぜ人格のパーソナライズをマシンローカルな固定パスへ切り出したかを知る | [adr/DOC-2609162327_claude-md-machine-local-tone.md](adr/DOC-2609162327_claude-md-machine-local-tone.md) | `CLAUDE.machine.md` の固定パス実体・「定義元を指す」ベース文言・エージェント別の読み込み手段（Claude Code の `@import` / OpenCode の `instructions` / Codex の連結生成）の決定と、却下した案 |
 | なぜ repo-baseline に Ruby の既定（RSpec・厳しめの RuboCop）を持たせたかを知る | [adr/DOC-2610110216_ruby-defaults-in-repo-baseline.md](adr/DOC-2610110216_ruby-defaults-in-repo-baseline.md) | Ruby のときだけ生成する質問の形（`language`）・`.rubocop.yml` を自己完結で持つ理由と写さなかったもの・`TargetRubyVersion` を `.ruby-version` から推定させる決定・lint/test フックの `files:`・既存ファイルを上書きしない扱い・道具のテストを minitest のままにする理由と、却下した案 |
 | repo-baseline で `copier update` を使えるようにした理由と、旧形で撒いたリポジトリの移行（橋渡しのコミット）を知る | [adr/DOC-2610110435_copier-root-entry.md](adr/DOC-2610110435_copier-root-entry.md) | ルートの `copier.yml` + `_subdirectory`・撒く元の推奨・`_src_path` を伏せない理由・タグの扱い・確かめた結果 |
@@ -128,7 +128,7 @@
 | DOC-2612102046 | [machine-hooks-concat.md](adr/DOC-2612102046_machine-hooks-concat.md) | `settings.machine.json` の `hooks` を配布物の `hooks` にイベント名ごとに連結する決定（issue #117）。JSON として等しいエントリは重複させない・machine 設定から配布物のフックを外す手段は作らない・警告だけを出す案と無効化の一覧を用意する案の却下理由を記録 |
 | DOC-2612130308 | [grok-muse-settings.md](adr/DOC-2612130308_grok-muse-settings.md) | Grok と Muse の既定の設定とマシン固有の設定を配る決定。Grok は `managed_config.toml` を印つきの実ファイルで書き出し、Muse は `settings.json` に重ねる。確かめた事実と未確認の点、却下した案を記録 |
 | DOC-2612130314 | [grok-muse-ingest.md](adr/DOC-2612130314_grok-muse-ingest.md) | `ocw-meter` が Grok と Muse の使用量を `ingest` で取り込み、利用枠を裏で取得する決定。読む場所と数える行、重複の避け方、枠の取得間隔、`report` / `dash` の表示を記録 |
-| DOC-2612140118 | [permission-rules-to-hooks.md](adr/DOC-2612140118_permission-rules-to-hooks.md) | 配布する `permissions.ask` を無くし、`main`/`master` への `git push` の判定を `git-guard.sh` に移す決定（Claude は `ask`、Grok は `deny`）。`allow` を傘のマージの手順の形に限る理由、却下案、弱くなる点。DOC-2609121719 の一部を置き換える |
+| DOC-2612140118 | [permission-rules-to-hooks.md](adr/DOC-2612140118_permission-rules-to-hooks.md) | 配布する `permissions.ask` / `deny` を無くし、`main`/`master` への `git push` の判定を `git-guard.sh` に（Claude は `ask`、Grok は `deny`）、秘密ファイルの保護を `secret-guard.sh`（`deny`）に移す決定。`allow` を傘のマージの手順の形に限る理由、却下案、弱くなる点。DOC-2609121719 と DOC-2610310315 の一部を置き換える |
 
 ### planning/ — ロードマップ・計画
 
