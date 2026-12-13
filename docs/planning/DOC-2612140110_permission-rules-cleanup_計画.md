@@ -329,7 +329,7 @@ push が拒否されることを確かめる。Grok の使用量を少し使う�
 # ターゲット: master（傘経由）
 # 内容: main / master への push の判定と permissions.ask の削除
 
-計画書: `/home/manemone/projects/dotfiles/permission-rules-cleanup/docs/planning/DOC-2612140110_permission-rules-cleanup_計画.md`
+計画書: `docs/planning/DOC-2612140110_permission-rules-cleanup_計画.md`（リポジトリのルートからの相対）
 
 **まず計画書の「概要」から「必須の検証ステップ」までと「設計1」を読むこと。** 続けて dotfiles の `AGENTS.md` の作業別の索引から、シェルを書く（DOC-2608020715-a）・テストを足す（DOC-2610150520-a）・デプロイ（DOC-2610150520-b）・実装時の注意（DOC-2610150520-c）・コミット前（DOC-2610150520）・実 `$HOME` を汚さない検証（DOC-2608020715-b）と、ADR DOC-2609121719 を読む。
 **deploy スクリプトを実 `$HOME` に対して実行しない。実物の秘密ファイルを読まない。実物の remote の `master` へ push しない。**
@@ -442,7 +442,7 @@ PR を作る前に `docs/design/DOC-2608020715_プルリクエストの作法.md
 # ターゲット: master（傘経由）
 # 内容: 秘密ファイルのフックと permissions.deny の削除、Grok での確認
 
-計画書: `/home/manemone/projects/dotfiles/permission-rules-cleanup/docs/planning/DOC-2612140110_permission-rules-cleanup_計画.md`
+計画書: `docs/planning/DOC-2612140110_permission-rules-cleanup_計画.md`（リポジトリのルートからの相対）
 
 **まず計画書の「概要」から「必須の検証ステップ」までと「設計2」「進行記録」を読むこと。** 続けて dotfiles の `AGENTS.md` の作業別の索引から、シェルを書く（DOC-2608020715-a）・テストを足す（DOC-2610150520-a）・デプロイ（DOC-2610150520-b）・実装時の注意（DOC-2610150520-c）・コミット前（DOC-2610150520）・実 `$HOME` を汚さない検証（DOC-2608020715-b）と、ADR DOC-2609121719 を読む。 孫1 が足した ADR と、ADR DOC-2612040101・DOC-2612130308 も読む。
 **deploy スクリプトを実 `$HOME` に対して実行しない。実物の秘密ファイルを読まない。実物の remote の `master` へ push しない。**
