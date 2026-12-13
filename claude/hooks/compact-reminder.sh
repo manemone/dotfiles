@@ -205,5 +205,5 @@ except Exception:
 PYEOF
 )"
 
-COMPACT_REMINDER_STATE_ROOT="$STATE_ROOT" python3 -c "$PY_SRC"
+COMPACT_REMINDER_STATE_ROOT="$STATE_ROOT" python3 -I -c "$PY_SRC"
 exit 0

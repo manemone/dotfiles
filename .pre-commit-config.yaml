@@ -72,7 +72,14 @@ repos:
         entry: tests/git_guard_test.sh
         language: system
         pass_filenames: false
-        files: ^(claude/hooks/git-guard\.sh|tests/git_guard_test\.sh)$
+        files: ^(claude/hooks/(git-guard\.sh|shell_lex\.py)|tests/git_guard_test\.sh)$
+
+      - id: secret-guard-test
+        name: tests/secret_guard_test.sh (secret-guard フックの拒否一覧と無音一覧)
+        entry: tests/secret_guard_test.sh
+        language: system
+        pass_filenames: false
+        files: ^(claude/hooks/(secret-guard\.sh|shell_lex\.py)|tests/secret_guard_test\.sh)$
 
       - id: compact-reminder-test
         name: tests/compact_reminder_test.sh (compact-reminder フックの閾値・役割・間引き)

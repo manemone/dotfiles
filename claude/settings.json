@@ -15,32 +15,6 @@
       "Bash(rm -rf /tmp/claude-*)",
       "Bash(rm -fr /tmp/claude-*)"
     ],
-    "deny": [
-      "Read(./.env)",
-      "Read(./.env.*)",
-      "Read(./secrets/**)",
-      "Read(./config/master.key)",
-      "Read(./config/credentials*.yml.enc)",
-      "Edit(./.env)",
-      "Edit(./.env.*)",
-      "Edit(./secrets/**)",
-      "Edit(./config/master.key)",
-      "Edit(./config/credentials*.yml.enc)",
-      "Read(~/.ssh/**)",
-      "Read(~/.aws/**)",
-      "Read(~/.config/deepseek/**)",
-      "Read(~/.config/opencode/**)",
-      "Read(~/.config/gh/**)",
-      "Read(~/.git-credentials)",
-      "Read(~/.netrc)",
-      "Edit(~/.ssh/**)",
-      "Edit(~/.aws/**)",
-      "Edit(~/.config/deepseek/**)",
-      "Edit(~/.config/opencode/**)",
-      "Edit(~/.config/gh/**)",
-      "Edit(~/.git-credentials)",
-      "Edit(~/.netrc)"
-    ],
     "defaultMode": "acceptEdits"
   },
   "autoMode": {
@@ -58,6 +32,16 @@
             "type": "command",
             "command": "\"$HOME/.claude/hooks/git-guard.sh\"",
             "timeout": 25
+          }
+        ]
+      },
+      {
+        "matcher": "Bash|Read|Edit|Write|MultiEdit|NotebookEdit|Grep|Delete",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$HOME/.claude/hooks/secret-guard.sh\"",
+            "timeout": 10
           }
         ]
       },
