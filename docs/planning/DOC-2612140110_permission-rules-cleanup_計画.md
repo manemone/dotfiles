@@ -20,7 +20,7 @@ dotfiles が配る `ask`（63件）と `deny`（24件）のせいで、権限の
 | 孫 | ブランチ | 内容 | 状況 |
 |---|---|---|---|
 | 1 | `prc-01-push-guard` | `git-guard.sh` に `main` / `master` への `git push` の判定を足し、`permissions.ask` を消す。ADR | ✅ PR #274 マージ済 |
-| 2 | `prc-02-secret-guard` | 秘密ファイルのフックを足し、`permissions.deny` を消す。Grok で切り分けを取り直す | ⬜ 待機中 |
+| 2 | `prc-02-secret-guard` | 秘密ファイルのフックを足し、`permissions.deny` を消す。Grok で切り分けを取り直す | 🔄 実装中 |
 
 依存: 孫2 は孫1 のマージ後に spawn する（どちらも `claude/settings.json`・`claude/README.md`・`AGENTS.md`・
 `tests/deploy_smoke.sh`・同じ ADR を触り、孫2 は孫1 が触る `git-guard.sh` の字句解析を使う）。
@@ -306,7 +306,7 @@ push が拒否されることを確かめる。Grok の使用量を少し使う�
 - 2026-12-14: ラウンド3・4 で、コメントではない `#` の読み違えが続けて見つかった。見分けるのをやめ、`#` を含むコマンドには一律で
   `allow` を返さないことにした。過去30日の `gh pr merge` を含むコマンドのうち、ほかの条件で外れない574件で `#` を含むのは13件
 - 2026-12-14: 孫1（PR #274）をマージし、`tests/git_guard_test.sh`・`tests/deploy_smoke.sh`・`bin/tests` の全件と lint・
-  `./deploy-all.sh --dry-run` を傘ブランチで確認。設計2 の「字句解析の共有」を、孫1 の実装に合わせて書き直した
+  `./deploy-all.sh --dry-run` を傘ブランチで確認。設計2 の「字句解析の共有」を、孫1 の実装に合わせて書き直した。孫2 を spawn
 
 ## 最終 PR で人間に確認すること
 
