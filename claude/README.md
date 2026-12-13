@@ -145,9 +145,8 @@ Claude Code の設定ファイル。以下の汎用設定を含む（マシン�
 | `switchModelsOnFlag` | `true` | フラグによるモデル切り替え |
 | `skipWorkflowUsageWarning` | `true` | ワークフロー警告スキップ |
 | `permissions.defaultMode` | `acceptEdits` | 権限のデフォルトモード |
-| `permissions.allow` | 分類器対策の狭いルール（9件） | `mkdir -p` / `chmod +x` / 一時ディレクトリの `rm -r` は auto mode の分類器待ちになるため、`permissions` 側で即決させる（§3.5・ADR §3.3/§3.5）。`ocw self-compact *` は司令官・実装の孫が自分のペインへ `/compact` と続きの1通だけを送る専用コマンド（宛先は `$HERDR_PANE_ID` 固定。ADR DOC-2610130913） |
+| `permissions.allow` | 分類器対策の狭いルール（9件） | `mkdir -p` / `chmod +x` / 一時ディレクトリの `rm -r` は auto mode の分類器待ちになるため、`permissions` 側で即決させる（ADR DOC-2609121719 §3.3/§3.5）。`ocw self-compact *` は司令官・実装の孫が自分のペインへ `/compact` と続きの1通だけを送る専用コマンド（宛先は `$HERDR_PANE_ID` 固定。ADR DOC-2610130913） |
 | `permissions.deny` | セキュリティポリシー（24件） | `.env`, `.ssh`, `.aws`, API キー等へのアクセスをブロック |
-| `permissions.ask` | 危険コマンドパターン（57件） | `git push --force`, `rm -r /home*` 等の名指しした絶対パス, `sudo` 等の実行前に確認（§3.5参照） |
 | `statusLine` | `{"type":"command","command":"ocw-meter snapshot-quota"}` | Claude 利用枠(5時間枠・週間枠)のステータスバー表示。§3.4参照 |
 
 #### 3.2.1 学習した allow は deploy 越しに保全される
@@ -295,41 +294,42 @@ statusLine が描画のたびに呼ばれても書き込みが肥大しない。
 （**次回 `./deploy-all.sh` 実行時に `claude/settings.json` の内容で再度上書きされる**ので、
 恒久的に無効化したい場合はリポジトリ側の `claude/settings.json` から `statusLine` を削除すること）。
 
-### 3.5 git-guard フック — `gh pr merge` の base と、保護ブランチ向きの宣言だけを見る最小ガード
+### 3.5 git-guard フック — 保護ブランチへの `gh pr merge` と `git push` を見る最小ガード
 
 `~/.claude/hooks/git-guard.sh`（`claude/hooks/git-guard.sh` から symlink される
-PreToolUse フック）が担保するのは次の点だけである。
+PreToolUse フック）が担保するのは次の2つだけである。
 
-> `gh pr merge` のマージ先（base）が `main` / `master` なら **deny**。ただし、リモートの base 上の
-> `.claude/pr-review.yml` に `default_branch_merge: auto` の宣言（リポごとの opt-in）があれば **allow**。
-> 宣言が無い・確認に失敗したときは deny のまま。
+> 1. `gh pr merge` のマージ先（base）が `main` / `master` なら **deny**。ただし、リモートの base 上の
+>    `.claude/pr-review.yml` に `default_branch_merge: auto` の宣言（リポごとの opt-in）があれば通す。
+>    宣言が無い・確認に失敗したときは deny のまま。
+> 2. 宛先が `main` / `master` と確定できる `git push` は、Claude では **ask**、Grok では **deny**。
 
 Grok も `~/.claude/settings.json` のこのフックを実行するので、Grok のシェル実行
 （`tool_name` が `run_terminal_command`）も同じように判定する。ただし Grok の対話では、
 信頼していないフォルダだと自分のフックも動かない（[grok/README.md](../grok/README.md)）。
 
 承認・CI green・人間の「待て」の確認はフックに持ち込まず、スキル（`pr-review-loop`）の責務である。
-宣言の設計は ADR [DOC-2611261545](../docs/adr/DOC-2611261545_default-branch-merge-opt-in.md)。
+宣言の設計は ADR [DOC-2611261545](../docs/adr/DOC-2611261545_default-branch-merge-opt-in.md)、push の判定と
+`permissions.ask` を無くした理由は ADR [DOC-2612140118](../docs/adr/DOC-2612140118_permission-rules-to-hooks.md)。
 
 **それ以外は何も言わない。判定できない入力も何も言わない**（`ask` に倒さない）。
 設計の根拠・破棄した初版の設計・受け入れた残余リスクは ADR
 [DOC-2609121719](../docs/adr/DOC-2609121719_git-operation-permission-policy.md)
 を参照。
 
-**なぜ `gh pr merge` だけなのか:** 不可逆なのはリモートを書き換える操作だけであり、
-そのうち `git push` は対象がコマンド文字列に現れるため `permissions.ask` のグロブで
-表現できる。base は PR 側の属性でコマンド文字列に現れないため、`gh pr merge` だけが
-グロブで表現できずフックを要する。ローカルの `git merge` は push しなければ巻き戻せる。
-
 **判定表:**
 
 | 対象コマンド | 判定 |
 |---|---|
-| `gh pr merge`（PR 番号 / URL / 省略＝現ブランチ）で base が `main`/`master`、宣言あり | **allow** |
-| 同じく base が `main`/`master`、宣言なし（404・キー無し・値が `auto` 以外）または確認の失敗 | **deny** |
-| `gh pr merge` で base がそれ以外だと確定できた | **allow**（孫→傘のマージを無音で通す） |
-| `gh pr merge` だが base を解決できない（`gh` 実行失敗・PR 不明・解釈不能） | **何も言わない** |
-| 上記以外のすべて（`git push` / `git merge` / `chmod` / `rm` / 連結コマンド / `git -C` …） | **何も言わない** |
+| `gh pr merge`（PR 番号 / URL / 省略＝現ブランチ）で base が `main`/`master`、宣言なし（404・キー無し・値が `auto` 以外）または確認の失敗 | **deny** |
+| `git push` の宛先（refspec の右側・削除を含む）が `main`/`master` | Claude は **ask**、Grok は **deny** |
+| `git push`（refspec 無し / `HEAD`）で、今のブランチの push 先が `main`/`master` | 同上 |
+| `gh pr merge` が1つで、base が `main`/`master` でない（か宣言あり）かつ、ほかが傘のマージの手順の形 | **allow** |
+| 上記以外のすべて（作業ブランチへの push、解決できない base、読めない宛先、`rm` を連結した `gh pr merge` …） | **何も言わない** |
+
+「傘のマージの手順の形」は、`cd`、`gh pr view` / `list` / `checks`、`git fetch` / `merge --ff-only` /
+`log` / `status` / `diff`、表示だけのコマンドで、コマンド置換もファイルへのリダイレクトも無いもの。
+`allow` はコマンド全体に効き、auto mode の分類器も飛ばすため（ADR DOC-2612140118 §2.3）。
 
 `-R` / `--repo` は `gh pr view` 側へ引き継ぐ（別リポジトリの PR を手元のブランチ
 構成で判定しないため）。宣言は `gh pr view` が返す PR の URL のリポから `gh api` で読む
@@ -337,26 +337,13 @@ Grok も `~/.claude/settings.json` のこのフックを実行するので、Gro
 宣言の読み取り 8 秒で、フックの `timeout` は 25 秒。`--repo` は `gh pr` の inherited flag なので、`gh` の直後
 （`gh -R o/r pr merge 7`）と `pr merge` の後ろ（`gh pr merge 7 -R o/r`）の両方を見る。
 
-拾う `gh` は**コマンド位置にあるものだけ**（行頭、または直前が `&&` / `||` / `;` /
-`|` / `do` / `then` などのトークン）。この判定にはヒアドキュメント本文の除去・
-行単位のトークン化・`punctuation_chars` 付き lexer の3つが揃って必要で、1つでも
-欠けると「ただのファイル書き込みが `deny` される」か「改行区切り・`;` 密着形の
-`gh pr merge` を素通りさせる」のどちらかが出る（ADR §3.1）。
+拾う `gh` / `git` は**コマンド位置にあるものだけ**（区切りや `do` / `then` の直後。環境変数の代入や
+`timeout` などは飛ばす）。引用符をまたぐ行は1つにまとめ、ヒアドキュメントの本文と行コメントは落とすので、
+コミットメッセージに `git push origin master` と書いただけでは止まらない（ADR DOC-2612140118 §2.4）。
+refspec 無しの push は、同じコマンドの手前に `cd` や `git checkout` があると判定しない。
 
-**`main`/`master` への `git push` は `claude/settings.json` の `permissions.ask` が
-受け持つ**。空白区切りの裸のブランチ名（`Bash(git push * main*)` /
-`Bash(git push * master*)`）に加えて、コロン区切りの refspec と完全参照
-（`Bash(git push *:master*)` / `Bash(git push *heads/master*)` ほか）も拾う。
-**後者が無いと `git push origin HEAD:master` がどの層からも漏れる**（`master` の
-直前が空白でないため前者に一致しない）。裸の force 系4パターンも従来どおり `ask`。
-`--force-with-lease` はどのパターンにも一致しないため、傘・孫ブランチへの
-force push は無音で通る。**`Bash(git push *--force*)` のように空白を挟まない
-パターンを置くと `--force-with-lease` まで拾って autopilot が止まる。置かないこと。**
-
-`chmod +x` と一時ディレクトリの `rm -r` は、初版ではフックが判定していたが、対象パスが
-コマンド文字列に現れるため `permissions.allow` の狭いグロブ（`Bash(chmod +x *)` /
-`Bash(rm -r* /tmp/tmp.*)` / `Bash(rm -r* /tmp/claude-*)`）へ移した。`ask` は `allow` に
-優先するため、絶対パス・ホーム配下への `chmod`/`rm -r` は従来どおり止まる。
+`chmod +x` と一時ディレクトリの `rm -r` は、`permissions.allow` の狭いグロブ（`Bash(chmod +x *)` /
+`Bash(rm -r* /tmp/tmp.*)` / `Bash(rm -r* /tmp/claude-*)`）で通す。
 
 **無効化したいとき:**
 
@@ -364,8 +351,8 @@ machine 設定（`settings.machine.json`）の `hooks` は配布物の `hooks` �
 machine 設定からは無効化できない（`"PreToolUse": []` を書いても配布物のエントリは残る）。
 無効化したい場合は、リポジトリ側の `claude/settings.json` から `hooks.PreToolUse` の該当エントリを削除する。
 
-無効化すると、**AI が `main`/`master` への PR をマージすることを機械的に止める手段が
-無くなる**（`gh pr merge` は `permissions` のグロブで表現できないため保険が無い）。
+無効化すると、**AI が `main`/`master` への PR をマージすること・push することを機械的に止める手段が
+無くなる**（`permissions.ask` は配らないため保険が無い）。
 線引きの一次的な担保はルート `AGENTS.md` の最重要ルールであり、フックはその機械的な
 裏打ちにすぎないが、無人運転中はその裏打ちが唯一の歯止めになることに注意すること。
 

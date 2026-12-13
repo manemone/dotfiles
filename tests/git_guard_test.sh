@@ -5,7 +5,8 @@
 # 2つの観点を同じ重みで検証する（ADR
 # docs/adr/DOC-2609121719_git-operation-permission-policy.md、claude/README.md §3.5）。
 #
-#   1. 判定表: `gh pr merge` の base が保護ブランチなら deny、それ以外は allow
+#   1. 判定表: `gh pr merge` の base が保護ブランチなら deny、保護ブランチへの
+#      `git push` は ask / deny、傘のマージの手順の形だけ allow
 #   2. **無音でなければならない操作**: autopilot（傘ブランチ方式の無人運転）が
 #      日常的に行うコマンドが1つも承認ダイアログを出さない（= フックが何も言わない）
 #
@@ -18,6 +19,12 @@
 # Usage:
 #   tests/git_guard_test.sh
 set -uo pipefail
+
+# git のフック（pre-commit）から呼ばれると GIT_DIR などが引き継がれ、一時リポ向けの
+# `git init` / `commit` / `push` が実物のリポを書き換える。最初に全部落とす。
+while IFS= read -r name; do
+  unset "$name"
+done < <(git rev-parse --local-env-vars)
 
 SCRIPT_DIR=$(
   cd "$(dirname "$0")" || exit 1
@@ -156,7 +163,7 @@ assert_silent() {
 
 log "=== git-guard.sh テスト ==="
 
-# ── 1. 判定表（フックが担保する唯一の1点） ───────────────────────
+# ── 1. `gh pr merge` の判定表 ───────────────────────
 log "--- gh pr merge の base 判定 ---"
 
 export GIT_GUARD_TEST_BASE_REF="master"
@@ -395,11 +402,86 @@ assert_silent \
   "$(printf 'cat >> notes.md <<%sEOF%s\n例: cat <<X ... 本文 ...\n  EOF\ngh pr merge 1 --squash を実行する\nEOF' "'" "'")"
 unset GIT_GUARD_TEST_BASE_REF
 
-# master への push はフックではなく claude/settings.json の permissions.ask
-# グロブ（Bash(git push * master*)）が受け持つ。フック側は無音であること。
-assert_silent \
-  "master への push はフックの担当外（グロブが受け持つ）" \
-  "git push origin master"
+# ── 3. `git push` の判定 ─────────────────────────────────────────
+log "--- main / master への push ---"
+
+for cmd in \
+  "git push origin master" \
+  "git push -u origin HEAD:main" \
+  "git push origin +master" \
+  "git push origin x:refs/heads/master" \
+  "git push origin --delete master" \
+  "git push origin :main" \
+  "cd /tmp && git -C repo push --force-with-lease origin master 2>&1 | tail -3" \
+  "$(printf 'git push origin \\\n  master')"; do
+  assert_decision "push: ask: $cmd" "ask" "$(run_hook "$cmd" | extract_decision)"
+done
+
+assert_decision \
+  "push: Grok では deny" \
+  "deny" "$(run_hook_raw "{\"hook_event_name\":\"PreToolUse\",\"cwd\":\"$REPO_ROOT\",\"tool_name\":\"run_terminal_command\",\"tool_input\":{\"command\":\"git push origin master\"}}" | extract_decision)"
+
+heredoc_message=$(
+  cat <<'CMD'
+git commit -m "$(cat <<'EOF'
+"引用符" を含む
+git push origin master
+EOF
+)"
+CMD
+)
+for cmd in \
+  "git push -u origin prc-01-push-guard" \
+  "git push --force-with-lease origin permission-rules-cleanup" \
+  "git push origin --delete prc-01-push-guard" \
+  "git push origin master:feature/main-menu" \
+  "git push --dry-run origin master" \
+  "git push origin \"\$BRANCH\"" \
+  "git commit -m '手順: git push origin master は人間'" \
+  "$(printf 'git commit -m "一行目\ngit push origin master\n三行目"')" \
+  "$heredoc_message"; do
+  assert_silent "push: 無音: $cmd" "$cmd"
+done
+
+# refspec 無し / HEAD は、今のブランチの push 先で決まる。
+PUSH_REPO="$STUB_DIR/push-repo"
+git init -q --bare -b master "$STUB_DIR/remote.git"
+git init -q -b master "$PUSH_REPO"
+(
+  cd "$PUSH_REPO" || exit 1
+  git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m a
+  git remote add origin "$STUB_DIR/remote.git"
+  git push -q -u origin master
+)
+for cmd in "git push" "git push origin HEAD"; do
+  assert_decision "push: master にいれば ask: $cmd" \
+    "ask" "$(run_hook "$cmd" "$PUSH_REPO" | extract_decision)"
+  assert_decision "push: 手前に checkout があれば無音: $cmd" \
+    "(none)" "$(run_hook "git checkout -b x && $cmd" "$PUSH_REPO" | extract_decision)"
+done
+git -C "$PUSH_REPO" switch -q -c topic
+assert_decision "push: 作業ブランチの refspec 無しは無音" \
+  "(none)" "$(run_hook "git push" "$PUSH_REPO" | extract_decision)"
+
+# ── 4. allow はコマンド全体に効くので、傘のマージの手順の形に限る ──
+log "--- gh pr merge の allow の範囲 ---"
+
+export GIT_GUARD_TEST_BASE_REF="permission-rules-cleanup"
+assert_decision \
+  "allow: 傘のマージの手順の連結は allow" \
+  "allow" "$(run_hook "cd /tmp && gh pr view 1 --json state 2>&1 | head -5 && gh pr merge 1 --squash --delete-branch && git fetch origin 2>/dev/null; git log --oneline -3" | extract_decision)"
+assert_decision \
+  "allow: master への push との連結は ask" \
+  "ask" "$(run_hook "gh pr merge 1 --squash && git push origin master" | extract_decision)"
+for cmd in \
+  "gh pr merge 1 --squash && rm -rf ~/x" \
+  "gh pr merge 1 --squash > ~/.zshrc" \
+  "GH_REPO=o/r gh pr merge 1 --squash" \
+  "gh pr merge 1 --squash && echo \$(rm -rf ~/x)" \
+  "gh pr merge 1 --squash && git -c core.pager=x log"; do
+  assert_silent "allow: 手順の外の形は無音: $cmd" "$cmd"
+done
+unset GIT_GUARD_TEST_BASE_REF
 
 log ""
 if [ "$FAIL" -eq 0 ]; then

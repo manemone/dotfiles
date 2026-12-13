@@ -2,31 +2,33 @@
 #
 # claude/hooks/git-guard.sh — PreToolUse フック。
 #
-# 担保するのは、`gh pr merge` のマージ先（base）が保護ブランチ（main / master）
-# のときの次の1点:
+# 担保するのは、保護ブランチ（main / master）を書き換える次の2つ:
 #
-#   リモートの base 上の `.claude/pr-review.yml` に `default_branch_merge: auto`
-#   の宣言が無ければ deny（宣言があれば allow）。宣言が確認できなくても deny。
+#   1. `gh pr merge` のマージ先（base）が保護ブランチで、リモートの base 上の
+#      `.claude/pr-review.yml` に `default_branch_merge: auto` の宣言が無ければ
+#      deny。宣言が確認できなくても deny。
+#   2. 宛先が保護ブランチと確定できる `git push` は、Claude では ask、Grok では
+#      deny。配布する settings.json に `permissions.ask` は置かないので、ここが
+#      唯一の歯止め。
 #
 # 承認・CI・「待て」の確認はフックに持ち込まない（スキル側の責務。ADR
 # DOC-2611261545 §3.3）。
 #
-# それ以外は何も言わない（既存の `permissions` に委ねる）。**判定できない入力も
-# 何も言わない。** 「判定できなければ ask に倒す」という初版（PR #94）の設計思想は
-# 破棄した。シェルコマンドの大半は静的解析できないため、その方針は事実上
-# 「大半を ask にする」と同義であり、`cd <repo> && git status` のような読み取り
-# 専用コマンドまで承認ダイアログを出して無人ペインを止めていた。
+# `allow` を返すのは、base が保護ブランチでない（か宣言がある）`gh pr merge` が
+# 1つだけで、ほかが傘のマージの手順で使うコマンドのときだけ。allow はコマンド
+# 全体に効き、auto mode の分類器も飛ばすため。
 #
-# なぜ `gh pr merge` だけがフックの仕事なのか: 不可逆なのは「リモートを書き換える
-# 操作」だけであり、そのうち `git push` は対象が**コマンド文字列に現れる**ため
-# `claude/settings.json` の `permissions.ask` グロブ（`Bash(git push * main*)` /
-# `Bash(git push * master*)` ほか）で表現できる。base が PR 側の属性であり
-# コマンド文字列に現れない `gh pr merge` だけが、グロブで表現できずフックを要する。
-# ローカルの `git merge` は push しなければ巻き戻せるため対象外。
+# それ以外は何も言わない。**判定できない入力も何も言わない。** 「判定できなければ
+# ask に倒す」という初版（PR #94）の設計思想は破棄した。シェルコマンドの大半は
+# 静的解析できないため、その方針は事実上「大半を ask にする」と同義であり、
+# `cd <repo> && git status` のような読み取り専用コマンドまで承認ダイアログを出して
+# 無人ペインを止めていた。
 #
 # 設計の根拠・却下案・受け入れた残余リスクは
-# docs/adr/DOC-2609121719_git-operation-permission-policy.md と、保護ブランチ向きに
-# 宣言（opt-in）を足した docs/adr/DOC-2611261545_default-branch-merge-opt-in.md を参照。
+# docs/adr/DOC-2609121719_git-operation-permission-policy.md、保護ブランチ向きに
+# 宣言（opt-in）を足した docs/adr/DOC-2611261545_default-branch-merge-opt-in.md、
+# push の判定を足して `permissions.ask` を無くした
+# docs/adr/DOC-2612140118_permission-rules-to-hooks.md を参照。
 
 # 保護ブランチの定義はここ1箇所のみ。
 GIT_GUARD_PROTECTED_BRANCHES="main master"
@@ -36,7 +38,7 @@ INPUT="$(cat)"
 # 速い経路: `gh` `pr` `merge` の字面が揃わない入力は JSON パースすら行わず抜ける。
 # このフックは全 Bash 呼び出しで走るため、対象外のコマンドを安く捨てる。
 case "$INPUT" in
-  *"gh"*"pr"*"merge"*) ;;
+  *"gh"*"pr"*"merge"* | *"git"*"push"*) ;;
   *) exit 0 ;;
 esac
 
@@ -51,6 +53,7 @@ import re
 import shlex
 import subprocess
 import sys
+import time
 import urllib.parse
 
 PROTECTED = set(os.environ.get("GIT_GUARD_PROTECTED_BRANCHES", "main master").split())
@@ -62,6 +65,10 @@ GH_TIMEOUT = 12
 # 宣言の読み取り（保護ブランチ向きと確定した後だけ）。超えたら deny。
 # GH_TIMEOUT + これ = 20秒 < フックの timeout 25秒（ADR DOC-2611261545 §2.6）。
 GH_TIMEOUT_DECLARATION = 8
+# `gh pr merge` が複数あるとき、この秒数を使い切ったら残りは調べない（フックが
+# timeout で落ちると、push の判定まで失われる）。
+GH_BUDGET = 12
+GIT_TIMEOUT = 3
 
 # 宣言の値の解釈。先頭の階層（インデント無し）の1行だけを見る（YAML パーサは
 # 前提にしない）。形が違うものは宣言なし（ADR DOC-2611261545 §2.1 / §2.5）。
@@ -92,21 +99,18 @@ MERGE_VALUE_TAKING = {
 # 見ないと、その値をマージ対象と取り違えて cwd 基準で解決してしまう。
 REPO_FLAGS = {"-R", "--repo"}
 
-# `gh` をコマンドとして扱ってよい位置。行頭、または直前がこれらのいずれか。
-# そうでなければ他コマンドの引数として現れた `gh`（`echo gh pr merge 1` 等）
-# であり実行されない。誤って deny すると無人ペインが止まる（deny は
-# bypassPermissions でも覆せないぶん ask より強く止まる）。
-COMMAND_POSITION_PREV = {"&&", "||", ";", ";;", "|", "|&", "(", ")", "{", "}", "do", "then", "else", "!"}
+# ヒアドキュメントの開始（`<<EOF` / `<<'EOF'` / `<<-"EOF"`）。
+HEREDOC_RE = re.compile(
+    r"""<<(?P<dash>-?)[ \t]*(?P<word>'[^'\n]*'|"[^"\n]*"|[^\s;&|()<>'"]+)"""
+)
+ASSIGNMENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\+?=")
 
-# ヒアドキュメントの開始を表すトークン（`<<EOF` / `<<'EOF'` / `<<-"EOF"`）。
-# 本文は実行されないため丸ごと落とす。落とさないと、本文の行頭に来た
-# `gh pr merge <実PR番号>` を実コマンドと誤認して deny する（ただのファイル
-# 書き込みが止まる）。`punctuation_chars` 付きの lexer は
-# `<<` `<<-` `<<<` をそれぞれ別のトークンにするため、herestring（`<<<`）や
-# 引用符の中の `<<`（`echo "cat <<EOF"` は1つの語になる）と取り違えない。
-# 生テキストへの正規表現でこれを判定すると、herestring を開始と誤認して
-# 以降の行を全部捨て、次の行の `gh pr merge` を素通りさせる。
-HEREDOC_TOKENS = ("<<", "<<-")
+# `git` の全体オプションと `git push` のオプションのうち、値をスペース区切りで取るもの。
+GIT_VALUE_TAKING = {"-c", "--git-dir", "--work-tree", "--namespace", "--config-env"}
+PUSH_VALUE_TAKING = {"--push-option", "--receive-pack", "--exec", "--repo"}
+
+# `allow` を返してよいコマンドに並んでいてよい、表示だけのコマンド。
+DISPLAY_COMMANDS = {"cd", "cat", "cut", "echo", "grep", "head", "printf", "pwd", "tail", "true", "wc"}
 
 
 def emit(decision, reason=None):
@@ -126,17 +130,112 @@ def say_nothing():
     sys.exit(0)
 
 
-def lex(line, posix):
+def scan(command):
+    # コマンドを、実行される単位の「論理行」に切り分ける。返すのは
+    # (論理行のリスト, clean)。**引用符の中の改行では切らない。** 物理行ごとに
+    # 見ると、複数行のコミットメッセージや `"$(cat <<'EOF' ...)"` の本文が素の
+    # コマンドに化けて誤検知する。ヒアドキュメントの本文・行コメント・行末の
+    # `\` による継続もここで落とす。clean は、コマンド置換が無く、引用符と
+    # ヒアドキュメントがすべて閉じているときだけ True（allow を返す条件）。
+    lines, buf, stack, pending = [], [], [], []
+    clean = True
+    i, n = 0, len(command)
+
+    def flush():
+        lines.append("".join(buf))
+        del buf[:]
+
+    while i < n:
+        ch = command[i]
+        top = stack[-1] if stack else None
+        if top == "'":
+            if ch == "'":
+                stack.pop()
+        elif ch == "\\":
+            if command[i + 1 : i + 2] != "\n":
+                buf.append(command[i : i + 2])
+            i += 2
+            continue
+        elif top == "$'":
+            if ch == "'":
+                stack.pop()
+        elif ch == "`":
+            clean = False
+        elif command.startswith("$(", i):
+            clean = False
+            stack.append("(")
+            buf.append("$(")
+            i += 2
+            continue
+        elif top == '"':
+            if ch == '"':
+                stack.pop()
+        elif ch in "'\"":
+            stack.append(ch)
+        elif command.startswith("$'", i):
+            stack.append("$'")
+            buf.append("$'")
+            i += 2
+            continue
+        elif ch == "#" and (i == 0 or command[i - 1] in " \t\n;&|()<>"):
+            end = command.find("\n", i)
+            i = n if end < 0 else end
+            continue
+        elif ch == "(":
+            if command[i - 1 : i] in ("<", ">"):
+                clean = False  # プロセス置換
+            stack.append("(")
+        elif ch == ")":
+            if top == "(":
+                stack.pop()
+        elif command.startswith("<<<", i):
+            buf.append("<<<")
+            i += 3
+            continue
+        elif command.startswith("<<", i):
+            match = HEREDOC_RE.match(command, i)
+            # 数字だけの終端語は、算術式のシフト（`1<<2`）とみなす。
+            if match and not match.group("word").isdigit():
+                word = match.group("word")
+                delimiter = word.strip("'\"").replace("\\", "")
+                pending.append((delimiter, match.group("dash") == "-", word != delimiter))
+                buf.append(match.group(0))
+                i = match.end()
+                continue
+        elif ch == "\n":
+            for delimiter, dash, quoted in pending:
+                found = False
+                while i < n and not found:
+                    end = command.find("\n", i + 1)
+                    end = n if end < 0 else end
+                    body = command[i + 1 : end]
+                    i = end
+                    found = (body.lstrip("\t") if dash else body) == delimiter
+                    # 引用符の無い終端語では、本文の中のコマンド置換が実行される。
+                    if not quoted and ("$(" in body or "`" in body):
+                        clean = False
+                clean = clean and found
+            del pending[:]
+            if '"' not in stack and "'" not in stack and "$'" not in stack:
+                flush()
+                i += 1
+                continue
+            if i >= n:
+                break
+            ch = "\n"
+        buf.append(ch)
+        i += 1
+    flush()
+    return lines, clean and not pending and not any(s != "(" for s in stack)
+
+
+def lex(line):
     # `;` が前の語に密着した形（`cd /tmp; gh pr merge 1`）でも区切りが残るよう、
-    # `punctuation_chars` 付きの lexer で `;` / `&&` / `||` / `|` / `<<` などを
-    # 独立したトークンにする。クォートは lexer が解釈するため、引用符の中の `;`
-    # （`git commit -m "merge 済み; 掃除も"`）では切れない。
-    #
-    # `shlex.shlex` は `commenters = '#'` が既定で、`shlex.split()` のように
-    # 自動で解除されない。有効なままだと URL のフラグメント等、行内の裸の `#`
-    # 以降が丸ごと捨てられ、`curl https://x/y#z && gh pr merge 95` の
-    # `gh pr merge` を取りこぼす。コメントは tokenize_line() 側で落とす。
-    lexer = shlex.shlex(line, posix=posix, punctuation_chars=True)
+    # `punctuation_chars` 付きの lexer で `;` / `&&` / `||` / `|` などを独立した
+    # トークンにする。クォートは lexer が解釈するため、引用符の中の `;` では
+    # 切れない。コメントは scan() が落としてあるので `commenters` は空にする
+    # （既定の `#` のままだと URL のフラグメント以降が捨てられる）。
+    lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     lexer.commenters = ""
     try:
@@ -145,67 +244,89 @@ def lex(line, posix):
         return None
 
 
-def tokenize_line(line):
-    # 1行をトークン化する。解釈できない行（クォートが閉じていない等）は None。
-    tokens = lex(line, True)
-    if tokens is None:
-        return None
-    # 行コメント（語頭が裸の `#`）以降を落とす。**判定は posix=False の
-    # トークン列で行う。** posix=True はクォートを剥がすため、`grep -n '#' f`
-    # の `#` と末尾コメントの `#` が同じトークンになり、取りこぼし（`gh pr merge`
-    # が行ごと消える）と誤検知（ヒアドキュメント開始行が切られて `<<` が消え、
-    # 本文が剥がれず deny）の両方に倒れる。posix=False ならクォートが残るので
-    # 区別できる。並びが一致しないときは何も落とさない（誤って deny 側へ倒さず、
-    # 取りこぼしは「判定できないなら何も言わない」の方針どおり無音にする）。
-    quoted = lex(line, False)
-    if quoted is not None and len(quoted) == len(tokens):
-        for idx, tok in enumerate(quoted):
-            if tok.startswith("#"):
-                return tokens[:idx]
-    return tokens
+def is_separator(token):
+    if token in ("{", "}", "do", "then", "else", "elif", "if", "while", "until", "!"):
+        return True
+    return bool(token) and set(token) <= set(";&|()")
 
 
-def heredoc_delimiter(tokens):
-    # 行のトークン列がヒアドキュメントを開始していれば (終端語, `<<-` か) を返す。
-    # `<<-'EOF'` は `-` が語頭に残って `-EOF` になるため、そこで判別する。
-    for idx, tok in enumerate(tokens):
-        if tok in HEREDOC_TOKENS and idx + 1 < len(tokens):
-            delimiter = tokens[idx + 1]
-            if tok == "<<-" or delimiter.startswith("-"):
-                return delimiter.lstrip("-"), True
-            return delimiter, False
-    return None, False
-
-
-def command_lines(command):
-    # コマンドを行ごとのトークン列にして返す。**行を1単位にするのは、shlex が
-    # 改行を単なる空白として捨ててしまい、`cd /tmp` 改行 `gh pr merge 1` の
-    # 2 行目がコマンド位置だと分からなくなるため。**
-    #
-    # ヒアドキュメントの本文と終端行は落とす（開始行自体は残す）。落とさないと
-    # 本文の行頭に来た `gh pr merge <実PR番号>` を実コマンドと誤認して deny し、
-    # ただのファイル書き込みが止まる。
-    raw = command.split("\n")
-    result = []
+def split_redirects(segment):
+    # (リダイレクトを除いた語, ファイルへ書くリダイレクトがあるか) を返す。
+    # `2>&1` の `2` を引数と取り違えないよう、直前の fd 番号も落とす。
+    words, writes = [], False
     i = 0
-    while i < len(raw):
-        tokens = tokenize_line(raw[i])
+    while i < len(segment):
+        token = segment[i]
+        if set(token) & set("<>"):
+            target = segment[i + 1] if i + 1 < len(segment) else ""
+            if words and words[-1].isdigit():
+                words.pop()
+            if ">" in token and not (
+                target == "/dev/null" or (token == ">&" and target in ("1", "2", "-"))
+            ):
+                writes = True
+            i += 2
+            continue
+        words.append(token)
         i += 1
+    return words, writes
+
+
+def parse_command(command):
+    # (単純コマンドの語の並びのリスト, clean) を返す。
+    lines, clean = scan(command)
+    segments = []
+    for line in lines:
+        tokens = lex(line)
         if tokens is None:
+            clean = False
             continue
-        result.append(tokens)
-        delimiter, dash = heredoc_delimiter(tokens)
-        if delimiter is None:
-            continue
-        # `<<-` のときだけ先頭の空白を剥がして比較する。区別せずに strip() すると、
-        # 本文中のインデントされた終端語（ヒアドキュメントの例を含む文章など）で
-        # 早々に終端と誤判定し、以降の本文が素のコマンド扱いになる。
-        while i < len(raw) and (
-            raw[i].lstrip() != delimiter if dash else raw[i] != delimiter
-        ):
+        segment = []
+        for token in tokens + [";"]:
+            if not is_separator(token):
+                segment.append(token)
+                continue
+            words, writes = split_redirects(segment)
+            clean = clean and not writes
+            if words:
+                segments.append(words)
+            segment = []
+    return segments, clean
+
+
+def program_words(words):
+    # 先頭の環境変数の代入と、後ろのコマンドをそのまま実行するだけの語を飛ばす。
+    i = 0
+    while i < len(words):
+        if ASSIGNMENT_RE.match(words[i]) or words[i] in ("command", "env", "nohup", "time"):
             i += 1
-        i += 1  # 終端行そのものも落とす（無ければループを抜ける）
-    return result
+        elif words[i] == "timeout":
+            i += 1
+            while i < len(words) and words[i].startswith("-"):
+                i += 1
+            i += 1  # 秒数
+        else:
+            break
+    return words[i:]
+
+
+def git_invocation(words):
+    # `git [全体オプション] <サブコマンド> ...` を (サブコマンド, 残りの引数,
+    # -C の列, -C 以外の全体オプションがあるか) に分ける。git でなければ None。
+    if not words or words[0] != "git":
+        return None
+    dirs, other = [], False
+    i = 1
+    while i < len(words) and words[i].startswith("-"):
+        if words[i] == "-C" and i + 1 < len(words):
+            dirs.append(words[i + 1])
+            i += 2
+            continue
+        other = True
+        i += 2 if words[i] in GIT_VALUE_TAKING else 1
+    if i >= len(words):
+        return None
+    return words[i], words[i + 1 :], dirs, other
 
 
 def repo_arg_of(tok, nxt):
@@ -218,39 +339,27 @@ def repo_arg_of(tok, nxt):
     return None, False
 
 
-def find_pr_merge(tokens):
-    # tokens 内の `gh ... pr merge` を探し、(repo_args, target) を返す。
-    # 見つからなければ None。`cd <dir> && gh pr merge 1` のように連結されて
-    # いても、`gh` 以降のトークン列だけを見るので同じように拾える。
-    for i, tok in enumerate(tokens):
-        if tok != "gh":
+def find_pr_merge(words):
+    # 単純コマンドが `gh ... pr merge` なら (repo_args, target) を返す。
+    # コマンド位置の `gh` だけを見る（`echo gh pr merge 95` は実行されない）。
+    words = program_words(words)
+    if not words or words[0] != "gh":
+        return None
+    repo_args = []
+    j = 1
+    while j < len(words) and words[j] != "pr":
+        found, consumed = repo_arg_of(words[j], words[j + 1] if j + 1 < len(words) else None)
+        if found is not None:
+            repo_args = found
+            j += 2 if consumed else 1
             continue
-        if i > 0 and tokens[i - 1] not in COMMAND_POSITION_PREV:
-            # 実行されない `gh`（`echo gh pr merge 95` の引数など）。拾うと
-            # 無関係なコマンドが deny される。
-            continue
-        repo_args = []
-        j = i + 1
-        while j < len(tokens) and tokens[j] != "pr":
-            tok_j = tokens[j]
-            found, consumed = repo_arg_of(
-                tok_j, tokens[j + 1] if j + 1 < len(tokens) else None
-            )
-            if found is not None:
-                repo_args = found
-                j += 2 if consumed else 1
-                continue
-            if not tok_j.startswith("-"):
-                # `pr` 以外のサブコマンドだった（gh issue ... 等）。
-                break
-            j += 1
-        if j >= len(tokens) or tokens[j] != "pr":
-            continue
-        if j + 1 >= len(tokens) or tokens[j + 1] != "merge":
-            continue
-        rest_repo_args, target = scan_merge_args(tokens[j + 2 :])
-        return (rest_repo_args or repo_args), target
-    return None
+        if not words[j].startswith("-"):
+            return None  # `pr` 以外のサブコマンド（gh issue ... 等）
+        j += 1
+    if words[j : j + 2] != ["pr", "merge"]:
+        return None
+    rest_repo_args, target = scan_merge_args(words[j + 2 :])
+    return (rest_repo_args or repo_args), target
 
 
 def scan_merge_args(rest):
@@ -281,7 +390,7 @@ def scan_merge_args(rest):
     return repo_args, target
 
 
-def resolve_base(repo_args, target, cwd):
+def resolve_base(repo_args, target, cwd, timeout):
     # (base, PR の URL) を返す。base を解決できなければ (None, None)。URL は
     # 宣言の読み取りに使う対象リポ（owner/name）の唯一の取得元（ADR
     # DOC-2611261545 §2.5）。`-R` や URL 指定の PR でも対象 PR 自身のリポを指す。
@@ -291,7 +400,7 @@ def resolve_base(repo_args, target, cwd):
     cmd += ["--json", "baseRefName,url", "-q", ".baseRefName, .url"]
     try:
         proc = subprocess.run(
-            cmd, cwd=cwd, capture_output=True, text=True, timeout=GH_TIMEOUT
+            cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout
         )
     except Exception:
         return None, None
@@ -333,6 +442,150 @@ def has_declaration(url, base, cwd):
     )
 
 
+def parse_push(args):
+    # `git push` の引数を (remote, refspec のリスト, 長いオプションと短い
+    # オプションの集合) にする。
+    flags, positional = set(), []
+    repo = None
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        i += 1
+        if arg == "--":
+            positional += args[i:]
+            break
+        if arg.startswith("--"):
+            name, eq, value = arg.partition("=")
+            flags.add(name)
+            if name in PUSH_VALUE_TAKING and not eq:
+                value = args[i] if i < len(args) else ""
+                i += 1
+            if name == "--repo":
+                repo = value
+        elif arg.startswith("-") and len(arg) > 1:
+            for pos, letter in enumerate(arg[1:], 1):
+                flags.add("-" + letter)
+                if letter == "o":  # 値は密着した残りか、次の引数
+                    i += 1 if pos == len(arg) - 1 else 0
+                    break
+        else:
+            positional.append(arg)
+    remote = positional[0] if positional else repo
+    return remote, positional[1:], flags
+
+
+def git_query(cwd, *args):
+    try:
+        proc = subprocess.run(
+            ["git"] + list(args), cwd=cwd, capture_output=True, text=True,
+            timeout=GIT_TIMEOUT,
+        )
+    except Exception:
+        return None
+    return proc.stdout.strip() if proc.returncode == 0 else None
+
+
+def current_branch(cwd):
+    return git_query(cwd, "symbolic-ref", "--quiet", "--short", "HEAD")
+
+
+def default_push_branch(cwd):
+    # refspec 無しの push が書き換えるリモート側のブランチ名。分からなければ None。
+    ref = git_query(cwd, "rev-parse", "--symbolic-full-name", "@{push}")
+    if not ref or not ref.startswith("refs/remotes/"):
+        return None
+    return ref[len("refs/remotes/") :].partition("/")[2] or None
+
+
+def protected_destination(args, cwd):
+    # この `git push` が保護ブランチを書き換える（消す）と確定できれば、その
+    # ブランチ名を返す。cwd が None なら、今のブランチに頼る判定をしない。
+    remote, refspecs, flags = parse_push(args)
+    if flags & {"--dry-run", "-n", "--all", "--mirror", "--branches"}:
+        return None
+    if not refspecs:
+        if cwd is None or "--tags" in flags or (remote and "$" in remote):
+            return None
+        branch = default_push_branch(cwd)
+        return branch if branch in PROTECTED else None
+    delete = bool(flags & {"--delete", "-d"})
+    skip = False
+    for refspec in refspecs:
+        if skip:
+            skip = False
+            continue
+        if refspec == "tag":
+            skip = True
+            continue
+        source, colon, destination = refspec.lstrip("+").rpartition(":")
+        if not colon and destination in ("HEAD", "@") and not delete:
+            destination = current_branch(cwd) if cwd is not None else None
+        if not destination or "$" in destination or "`" in destination:
+            continue
+        for prefix in ("refs/heads/", "heads/"):
+            if destination.startswith(prefix):
+                destination = destination[len(prefix) :]
+                break
+        if destination in PROTECTED:
+            return destination
+    return None
+
+
+def find_protected_push(segments, cwd):
+    # 手前に `cd` や `git checkout` があると、実行時の場所やブランチが分からない
+    # ので、それより後ろでは今のブランチに頼る判定をしない。
+    moved = False
+    for words in segments:
+        words = program_words(words)
+        git = git_invocation(words)
+        if git is None:
+            if words[:1] in (["cd"], ["pushd"], ["popd"]) or words[:3] == ["gh", "pr", "checkout"]:
+                moved = True
+            continue
+        subcommand, args, dirs, other = git
+        if subcommand in ("checkout", "switch"):
+            moved = True
+        if subcommand != "push":
+            continue
+        push_cwd = None
+        if cwd is not None and not moved and not other and not any("$" in d for d in dirs):
+            push_cwd = os.path.join(cwd, *[os.path.expanduser(d) for d in dirs])
+        branch = protected_destination(args, push_cwd)
+        if branch is not None:
+            return branch
+    return None
+
+
+def is_merge_routine(words):
+    # 傘のマージの手順で使う形か（`gh pr merge` 自体は呼び出し側が数える）。
+    # ここに無いコマンドが1つでもあれば allow を返さない。
+    if words[0] in DISPLAY_COMMANDS:
+        return True
+    if words[:2] == ["gh", "pr"]:
+        return words[2:3] in (["view"], ["list"], ["checks"])
+    git = git_invocation(words)
+    if git is None:
+        return False
+    subcommand, args, _, other = git
+    # `--output` はファイルを書き、`--upload-pack` は任意のコマンドを実行する。
+    if other or any(a.startswith(("--outp", "--upl")) for a in args):
+        return False
+    if subcommand == "merge":
+        return "--ff-only" in args and "--no-ff" not in args
+    return subcommand in ("fetch", "log", "status", "diff")
+
+
+def judge_merge(repo_args, target, cwd, timeout):
+    # (判定, base) を返す。判定は "deny" / "allow" / None（base を解決できない。
+    # ask には倒さない）。
+    base, url = resolve_base(repo_args, target, cwd, timeout)
+    if base is None:
+        return None, None
+    if base in PROTECTED and not has_declaration(url, base, cwd):
+        return "deny", base
+    return "allow", base
+
+
 def main():
     # ペイロードは stdin ではなくコマンドライン引数で受け取る: `python3 - <json>`
     # のヒアドキュメント方式では stdin がスクリプト本体に占有されるため。
@@ -352,32 +605,52 @@ def main():
     if not isinstance(command, str) or not command.strip():
         say_nothing()
 
-    found = None
-    for tokens in command_lines(command):
-        found = find_pr_merge(tokens)
-        if found is not None:
-            break
-    if found is None:
-        say_nothing()
-
-    repo_args, target = found
+    segments, clean = parse_command(command)
     cwd = payload.get("cwd") or None
-    base, url = resolve_base(repo_args, target, cwd)
-    if base is None:
-        # base を解決できない（gh の実行失敗・PR 不明）。ask には倒さない。
-        say_nothing()
+    # 1つのコマンドに複数の対象がありうるので、全部見てから強いほう
+    # （deny > ask > allow）を返す。
+    grok = payload.get("tool_name") == "run_terminal_command"
+    branch = find_protected_push(segments, cwd)
+    push_reason = (
+        f"git-guard: この push の宛先は '{branch}' です。"
+        "main / master への push は人間が行います（AGENTS.md 最重要ルール）"
+    )
+    # Grok はフックの ask を確認にしないまま実行しうるので、deny にする。
+    if branch is not None and grok:
+        emit("deny", push_reason)
 
-    if base in PROTECTED:
-        if has_declaration(url, base, cwd):
-            emit("allow")
-        emit(
-            "deny",
-            f"git-guard: この PR の base は '{base}' です。"
-            "保護ブランチへのマージは人間が行います（AGENTS.md 最重要ルール）",
+    merges = [m for m in (find_pr_merge(words) for words in segments) if m is not None]
+    started = time.monotonic()
+    allowed = 0
+    for repo_args, target in merges:
+        remaining = GH_BUDGET - (time.monotonic() - started)
+        if remaining <= 0:
+            break
+        verdict, base = judge_merge(repo_args, target, cwd, min(GH_TIMEOUT, remaining))
+        if verdict == "deny":
+            emit(
+                "deny",
+                f"git-guard: この PR の base は '{base}' です。"
+                "保護ブランチへのマージは人間が行います（AGENTS.md 最重要ルール）",
+            )
+        allowed += verdict == "allow"
+
+    if branch is not None:
+        emit("ask", push_reason)
+    # allow はコマンド全体に効き、auto mode の分類器も飛ばす。傘のマージの手順の
+    # 形に収まるときだけ返し、それ以外は既存の permissions と分類器に委ねる。
+    # `GH_REPO=... gh pr merge` のような前置きは、base を調べた先と実際の
+    # マージ先が食い違いうるので、`gh` で始まらないマージは allow にしない。
+    if (
+        clean
+        and len(merges) == allowed == 1
+        and all(
+            w[0] == "gh" if find_pr_merge(w) is not None else is_merge_routine(w)
+            for w in segments
         )
-    # base が保護ブランチでないと確定した場合だけ allow を返す。孫→傘のマージを
-    # 確実に無音で通すための積極的な allow であり、判定不能時の allow ではない。
-    emit("allow")
+    ):
+        emit("allow")
+    say_nothing()
 
 
 main()

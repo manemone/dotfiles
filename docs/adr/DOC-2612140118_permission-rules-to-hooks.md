@@ -1,0 +1,102 @@
+# ADR: `permissions.ask` / `deny` を配らず、残す保護を PreToolUse フックへ移す
+
+## ステータス
+
+確定（2026-12-14）。ADR [DOC-2609121719](DOC-2609121719_git-operation-permission-policy.md) の §3.2
+（`git push` はグロブが受け持つ）と「`ask` を返す経路はフックに存在しない」を置き換える。
+
+このADRが扱うのは `ask` の削除と `git push` の判定である。秘密ファイルの `deny` をフックへ移す決定は、
+移すときにこのADRへ節を足す。
+
+## 1. 背景と実測
+
+Grok CLI は `~/.claude/settings.json` の `permissions` を読む。Grok を always-approve にしていても、`ask` /
+`deny` があるとシェルへの確認が出る。Grok の文書（`22-permissions-and-safety.md`）によれば、ルールがあるときは
+**ルールと照合できないコマンドも確認に回る**（`$(...)`・制御構文など。`Read` / `Edit` の `deny` / `ask` が
+あれば再帰検索も）。`.claude` のルールの読み込みは Grok の設定では止められない。
+
+2026-12-14 の実測（WSL2、Grok 2.0.21・Claude Code 2.1.346）:
+
+- **Grok のログ**: シェル実行 645 件のうち 241 件で確認が要求された。理由をコマンドの文字列から推定すると、
+  構文 106、再帰的な `grep` / `rg` 89、その他 43、`ask` への一致 3。大半はルールに一致したからではなく、
+  ルールがあるために出ている
+- **設定の切り分け**（`grok --always-approve -p`。`-p` は確認が要るコマンドを拒否する）: `ask` があると
+  `$(...)`・`for`・変数渡し・`chmod` が拒否され、`deny` があると再帰 `grep` と変数渡しが拒否された。
+  ルールを全部無くすと、PreToolUse フックを足しても全部通った
+- **フックの `ask`**: `grok -p` では、フックが `ask` を返したコマンドは実行された
+- **Claude の会話記録**（直近30日、Bash 約17万件、ほぼ auto mode）: `ask` への一致は200件強（多い順に
+  `chmod * /*`・`rmdir`・`rm -rf /mnt*`・`chmod * ~*`・`sudo`）。人間が断ったのは重複を除いて4件
+
+公式文書によれば、auto mode の分類器は force push・`git reset --hard`・`git clean -fd`・元からあるファイルの
+取り返しのつかない削除を標準で止める。一方、作業中のリポへの push は、どのブランチでも原則として確認なしで
+通る。`main` / `master` への push の判定だけを残すのはこのため。
+
+## 2. 決定
+
+### 2.1 `permissions.ask` は配らない
+
+`claude/settings.json` から `ask` をキーごと消す。`claude/deploy.sh` が既存の生成物から引き継ぐのは
+`permissions.allow` だけなので、デプロイすれば実物からも消える（machine 設定に `ask` を書けば残り、Grok の確認も
+戻る）。`defaultMode` は `acceptEdits` のまま。
+
+### 2.2 `main` / `master` への `git push` は `git-guard.sh` が見る
+
+宛先が `main` / `master` と**確定できる** push だけを止める。Claude（`tool_name` が `Bash`）には `ask`、Grok
+（`run_terminal_command`）には `deny` を返す。
+
+| 形 | 判定 |
+|---|---|
+| refspec の宛先（`+` と `refs/heads/` を外したもの）が `main` / `master`。削除（`--delete` / `:master`）を含む | 止める |
+| refspec が `HEAD` / `@`、または refspec 無しで、今のブランチの push 先が `main` / `master` | 止める |
+| 宛先がそれ以外 | 何も言わない |
+| 宛先が変数などで読めない、`--all` / `--mirror`、`--dry-run`、`git` への問い合わせに失敗 | 何も言わない |
+
+今のブランチは、`HEAD` なら現在のブランチ名、refspec 無しなら `@{push}` をローカルに問い合わせて調べる。
+同じコマンドの手前に `cd`・`git checkout`・`git switch`・`gh pr checkout` があれば、実行時の場所やブランチが
+分からないので何も言わない。
+
+### 2.3 `allow` は傘のマージの手順の形に限る
+
+フックの `allow` はコマンド全体に効く。`ask` が無くなると、`gh pr merge 5 && rm -rf ~/x` を止める層が無い。
+
+**実測（2026-12-14、Claude Code 2.1.346）**: 一時ディレクトリの bare リポと、固定の判定を返すフックで確かめた。
+
+- フックの `ask` は、`acceptEdits` でも auto mode でも確認になる（`claude -p` では拒否され、remote は変わらない）
+- フックの `allow` は確認を飛ばし、**auto mode の分類器も呼ばれない**（デバッグログに
+  `Hook approved tool use for Bash, bypassing permission prompt`、判定時間はフック無しの約2秒に対して 3ms）
+
+対話の画面での表示は確かめていない。
+
+この結果から、`allow` を返すのは次を全部満たすときだけにする。それ以外は何も言わず、分類器（ほかのモードでは
+通常の確認）に任せる。
+
+- `gh pr merge` が1つだけで、判定が「保護ブランチでない」か「宣言あり」
+- ほかのコマンドが `cd`、`gh pr view` / `list` / `checks`、`git fetch` / `merge --ff-only` / `log` / `status` /
+  `diff`、表示だけのコマンドに収まる（`git -c` などの全体オプション、`--output`、`--upload-pack` は除く）
+- コマンド置換・プロセス置換・ファイルへのリダイレクトが無く（`2>&1` と `/dev/null` は可）、全体を字句解析できた
+
+過去30日の記録では、`gh pr merge` を含むコマンドはほとんどがこの種の連結だった。保護ブランチ向きの `deny` は、
+連結の形によらず返す。1つのコマンドに複数の対象があるときは、全部見て `deny` > `ask` > `allow` の強いほうを返す。
+
+### 2.4 字句解析は、引用符をまたぐ行を1つにまとめる
+
+物理行ごとに字句解析すると、複数行のコミットメッセージや `"$(cat <<'EOF' … )"` の本文が素のコマンドに化け、
+本文に `git push origin master` と書いただけで止まる。引用符の中の改行では切らず、ヒアドキュメントの本文・
+行コメント・行末の `\` を落としてから `shlex` に渡す。
+
+## 3. 却下案
+
+- **`ask` を残して数を減らす**: 1件でも残ると、Grok では照合できないコマンドの確認が残る
+- **`sudo`・`rm -rf`・force push もフックで止める**: どれを止めるかの決定が無い。Claude では分類器が見る
+- **判定できない入力を `ask` に倒す**: 無関係なコマンドまで止まる（DOC-2609121719 §6）
+
+## 4. 弱くなる点
+
+- Grok の always-approve では、`sudo`・`/mnt` 配下の `rm -rf`・force push なども確認なしで通る（分類器が無い）
+- Claude でも `git reset --hard`・`git clean`・裸の `git push --force` を名指しで止める層は無くなり、分類器
+  （auto mode 以外では通常の確認）に任せる。`acceptEdits` で `allow` 済みの形は確認なしで通る。これらに人間の
+  承認が要るという `AGENTS.md` の規則は変わらない
+- フックが失敗したとき、python3 が無いとき、Grok で信頼していないフォルダを開いたときは、push の歯止めも無い
+- `sh -c` の中、変数で組み立てた宛先、`--all` / `--mirror`、git の別名、`cd` のあとの refspec 無しの push は
+  素通りする
+- 自前の `.claude/settings.json` に `ask` / `deny` を持つリポでは、Grok の確認が残る
