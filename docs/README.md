@@ -150,6 +150,7 @@
 | DOC-2610110426 | [copier-update_計画.md](planning/DOC-2610110426_copier-update_計画.md) | repo-baseline テンプレートで `copier update` を使えるようにする傘ブランチ計画書（傘 `copier-update`）。dotfiles のルートへ `copier.yml` を移して `_subdirectory` でテンプレートの中身を指す入口の移動、スキルの update の手順の書き直し、既に撒いたリポジトリ（3リポ）の移行の手順書の3本の孫へ分解したもの |
 | DOC-2611032048 | [ds-cost-down_計画.md](planning/DOC-2611032048_ds-cost-down_計画.md) | claude-ds（DeepSeek）の費用を下げる傘ブランチ計画書（傘 `ds-cost-down`）。自動圧縮の位置の引き下げ・self-compact の規則の見直し・UI 確認役を別ペインにする仕組みと、他リポの孫 |
 | DOC-2612130302 | [grok-muse-support_計画.md](planning/DOC-2612130302_grok-muse-support_計画.md) | Grok CLI と Muse Code の使用量を `ocw-meter` で記録し、設定を dotfiles で扱う傘ブランチ計画書（傘 `grok-muse-support`） |
+| DOC-2612140110 | [permission-rules-cleanup_計画.md](planning/DOC-2612140110_permission-rules-cleanup_計画.md) | 権限の `ask` / `deny` ルールを配布物から無くし、`main` / `master` への push と秘密ファイルの保護をフックへ移す傘ブランチ計画書（傘 `permission-rules-cleanup`） |
 
 ### reference/ — 運用リファレンス
 
