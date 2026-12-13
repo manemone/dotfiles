@@ -18,6 +18,9 @@
 # 1つだけで、ほかが傘のマージの手順で使うコマンドのときだけ。allow はコマンド
 # 全体に効き、auto mode の分類器も飛ばすため。
 #
+# 防ぐのは AI のうっかりで、シェルの構文を正確に読むことは目標にしない。読むのは
+# 日常的に書く形までで、珍しい形の見落としは残余リスク（ADR DOC-2612140118 §4）。
+#
 # それ以外は何も言わない。**判定できない入力も何も言わない。** 「判定できなければ
 # ask に倒す」という初版（PR #94）の設計思想は破棄した。シェルコマンドの大半は
 # 静的解析できないため、その方針は事実上「大半を ask にする」と同義であり、
@@ -47,6 +50,7 @@ esac
 command -v python3 >/dev/null 2>&1 || exit 0
 
 GIT_GUARD_PROTECTED_BRANCHES="$GIT_GUARD_PROTECTED_BRANCHES" python3 - "$INPUT" <<'PYEOF'
+import itertools
 import json
 import os
 import re
@@ -89,8 +93,11 @@ MERGE_VALUE_TAKING = {
     "-t",
     "--subject",
     "--match-head-commit",
+    "-A",
     "--author-email",
 }
+# 値を取る短いオプションの文字（`-sb msg` のようにまとめた形を読むため）。
+MERGE_VALUE_LETTERS = "bFtAR"
 
 # 対象リポジトリを cwd から動かすオプション。base の解決を cwd 任せにすると
 # 別リポジトリのブランチで判定してしまうため、`gh pr view` 側へ引き継ぐ。
@@ -103,12 +110,14 @@ REPO_FLAGS = {"-R", "--repo"}
 HEREDOC_RE = re.compile(
     r"""<<(?P<dash>-?)[ \t]*(?P<word>'[^'\n]*'|"[^"\n]*"|[^\s;&|()<>'"]+)"""
 )
-# `$'...'`。中の `\'` は閉じない。
-ANSI_QUOTE_RE = re.compile(r"""\$'((?:\\.|[^'\\])*)'""", re.S)
 REDIRECT_RE = re.compile(r"&>>?|>>|>&|>\||<&|<>|<|>")
 FD_RE = re.compile(r"(?<![^ \t\n;&|()])[0-9]+\Z")
 # scan() がリダイレクトの位置に置く語の1文字目（コマンドに現れない制御文字）。
 MARK = "\x01"
+
+# これがコマンドの文字列のどこかにあれば、引用符の内外を問わず allow を返さない。
+# 読み違えの余地がある入力を、構文を読む前に外す。
+NO_ALLOW_RE = re.compile(r"""\$[({']|`|[<>]\(|<<""")
 
 # 後ろのコマンドをそのまま実行する語と、値を別の語で取るそのオプション。
 WRAPPERS = {
@@ -148,21 +157,20 @@ def say_nothing():
 
 def scan(command):
     # コマンドを、実行される単位の「論理行」に切り分ける。返すのは
-    # (論理行のリスト, clean)。**引用符の中の改行では切らない。** 物理行ごとに
+    # 論理行のリストで、要素は (どのコマンド置換の中か, 文字列)。**引用符の中の改行では切らない。** 物理行ごとに
     # 見ると、複数行のコミットメッセージや `"$(cat <<'EOF' ...)"` の本文が素の
     # コマンドに化けて誤検知する。ヒアドキュメントの本文・行コメント・行末の
-    # `\` による継続もここで落とす。clean は、コマンド置換も `$'...'` も無く、
-    # 引用符とヒアドキュメントがすべて閉じているときだけ True（allow の条件）。
+    # `\` による継続もここで落とす。
     #
-    # 引用符の内外を知っているのはここだけなので、次の3つもここで済ませる:
-    # 引用符の外のリダイレクトは目印の語（REDIRECTS）に置き換える、`$'...'` は
-    # shlex が同じ意味に読める引用に直す、コマンド置換の中身は別の論理行にする。
-    lines, state = [], {"clean": True}
-    scan_span(command.replace(MARK, " "), 0, None, lines, state)
-    return lines, state["clean"]
+    # 引用符の内外を知っているのはここだけなので、次の2つもここで済ませる:
+    # 引用符の外のリダイレクトは MARK で始まる目印の語に置き換える、コマンド
+    # 置換の中身は別の論理行にする。
+    lines = []
+    scan_span(command.replace(MARK, " "), 0, None, (), lines, itertools.count())
+    return lines
 
 
-def scan_span(command, i, closer, lines, state):
+def scan_span(command, i, closer, scope, lines, ids):
     # `i` から `closer`（コマンド置換の閉じ。最上位は None）までを読み、次の位置を
     # 返す。置換の中身は、それを含む論理行の後ろに並べる（同じ行で手前にある
     # `cd` を、中身の判定に効かせるため）。
@@ -170,7 +178,7 @@ def scan_span(command, i, closer, lines, state):
     n = len(command)
 
     def flush():
-        lines.append("".join(buf))
+        lines.append((scope, "".join(buf)))
         lines.extend(inner)
         del buf[:]
         del inner[:]
@@ -193,15 +201,14 @@ def scan_span(command, i, closer, lines, state):
             i += 1
             break
         elif command.startswith("$((", i):
-            state["clean"] = False
             stack += ["a", "a"]  # 算術式。中の `<<` はシフト
             buf.append("$((")
             i += 3
             continue
         elif ch == "`" or command.startswith("$(", i):
-            state["clean"] = False
-            start = i + (1 if ch == "`" else 2)
-            i = scan_span(command, start, "`" if ch == "`" else ")", inner, state)
+            end_of = "`" if ch == "`" else ")"
+            start = i + len("`" if ch == "`" else "$(")
+            i = scan_span(command, start, end_of, scope + (next(ids),), inner, ids)
             buf.append("$SUB")
             continue
         elif top == '"':
@@ -209,20 +216,12 @@ def scan_span(command, i, closer, lines, state):
                 stack.pop()
         elif ch in "'\"":
             stack.append(ch)
-        elif command.startswith("$'", i):
-            state["clean"] = False
-            match = ANSI_QUOTE_RE.match(command, i)
-            if match:
-                buf.append(shlex.quote(re.sub(r"\\([\\'])", r"\1", match.group(1))))
-                i = match.end()
-                continue
         elif ch == "#" and (i == 0 or command[i - 1] in " \t\n;&|()<>"):
             end = command.find("\n", i)
             i = n if end < 0 else end
             continue
         elif ch == "(":
             arithmetic = top == "a" or command.startswith("((", i)
-            state["clean"] = state["clean"] and not command.startswith("((", i)
             stack.append("a" if arithmetic else "(")
         elif ch == ")":
             if top in ("(", "a"):
@@ -231,8 +230,7 @@ def scan_span(command, i, closer, lines, state):
                 i += 1
                 break
         elif top != "a" and ch in "<>" and command[i + 1 : i + 2] == "(":
-            state["clean"] = False  # プロセス置換。中身は `(` で区切られる
-            i += 1
+            i += 1  # プロセス置換。中身は `(` で区切られる
             continue
         elif top != "a" and command.startswith("<<<", i):
             redirect("R")
@@ -242,7 +240,7 @@ def scan_span(command, i, closer, lines, state):
             match = heredoc_at(command, i)
             word = match.group("word")
             delimiter = word.strip("'\"").replace("\\", "")
-            pending.append((delimiter, match.group("dash") == "-", word != delimiter))
+            pending.append((delimiter, match.group("dash") == "-"))
             redirect("R")
             buf.append(word)
             i = match.end()
@@ -257,7 +255,7 @@ def scan_span(command, i, closer, lines, state):
             i += len(operator)
             continue
         elif ch == "\n":
-            for delimiter, dash, quoted in pending:
+            for delimiter, dash in pending:
                 found = False
                 while i < n and not found:
                     end = command.find("\n", i + 1)
@@ -265,10 +263,6 @@ def scan_span(command, i, closer, lines, state):
                     body = command[i + 1 : end]
                     i = end
                     found = (body.lstrip("\t") if dash else body) == delimiter
-                    # 引用符の無い終端語では、本文の中のコマンド置換が実行される。
-                    if not quoted and ("$(" in body or "`" in body):
-                        state["clean"] = False
-                state["clean"] = state["clean"] and found
             del pending[:]
             if '"' not in stack and "'" not in stack:
                 flush()
@@ -280,8 +274,6 @@ def scan_span(command, i, closer, lines, state):
         buf.append(ch)
         i += 1
     flush()
-    if pending or '"' in stack or "'" in stack:
-        state["clean"] = False
     return i
 
 
@@ -335,10 +327,11 @@ def split_redirects(segment):
 
 
 def parse_command(command):
-    # (単純コマンドの語の並びのリスト, clean) を返す。
-    lines, clean = scan(command)
-    segments = []
-    for line in lines:
+    # (単純コマンドの語の並びのリスト, それぞれがどのコマンド置換の中か, clean)
+    # を返す。
+    clean = NO_ALLOW_RE.search(command) is None
+    segments, scopes = [], []
+    for scope, line in scan(command):
         tokens = lex(line)
         if tokens is None:
             clean = False
@@ -352,8 +345,9 @@ def parse_command(command):
             clean = clean and not writes
             if words:
                 segments.append(words)
+                scopes.append(scope)
             segment = []
-    return segments, clean
+    return segments, scopes, clean
 
 
 def program_words(words):
@@ -445,9 +439,21 @@ def scan_merge_args(rest):
             repo_args = found
             skip = consumed
             continue
+        if tok.startswith("--"):
+            skip = tok in MERGE_VALUE_TAKING
+            continue
         if tok.startswith("-"):
-            if tok in MERGE_VALUE_TAKING:
-                skip = True
+            # まとめた短いオプション。値を取る文字が末尾なら次の語、途中なら残りが値。
+            for pos, letter in enumerate(tok[1:], 1):
+                if letter not in MERGE_VALUE_LETTERS:
+                    continue
+                value = tok[pos + 1 :]
+                skip = not value
+                if skip and idx + 1 < len(rest):
+                    value = rest[idx + 1]
+                if letter == "R" and value:
+                    repo_args = ["-R", value]
+                break
             continue
         if target is None:
             target = tok
@@ -595,24 +601,27 @@ def protected_destination(args, cwd):
     return None
 
 
-def find_protected_push(segments, cwd):
+def find_protected_push(segments, scopes, cwd):
     # 手前に `cd` や `git checkout` があると、実行時の場所やブランチが分からない
-    # ので、それより後ろでは今のブランチに頼る判定をしない。
-    moved = False
-    for words in segments:
+    # ので、それより後ろでは今のブランチに頼る判定をしない。コマンド置換は
+    # サブシェルなので、中の `cd` はその置換の中だけに効く。`git checkout` は
+    # 中で実行してもリポのブランチが変わるので、全体に効く。
+    moved = set()
+    for scope, words in zip(scopes, segments):
         words = program_words(words)
         git = git_invocation(words)
         if git is None:
             if words[:1] in (["cd"], ["pushd"], ["popd"]) or words[:3] == ["gh", "pr", "checkout"]:
-                moved = True
+                moved.add(() if words[0] == "gh" else scope)
             continue
         subcommand, args, dirs, other = git
         if subcommand in ("checkout", "switch"):
-            moved = True
+            moved.add(())
         if subcommand != "push":
             continue
         push_cwd = None
-        if cwd is not None and not moved and not other and not any("$" in d for d in dirs):
+        elsewhere = any(scope[:depth] in moved for depth in range(len(scope) + 1))
+        if cwd is not None and not elsewhere and not other and not any("$" in d for d in dirs):
             push_cwd = os.path.join(cwd, *[os.path.expanduser(d) for d in dirs])
         branch = protected_destination(args, push_cwd)
         if branch is not None:
@@ -669,12 +678,12 @@ def main():
     if not isinstance(command, str) or not command.strip():
         say_nothing()
 
-    segments, clean = parse_command(command)
+    segments, scopes, clean = parse_command(command)
     cwd = payload.get("cwd") or None
     # 1つのコマンドに複数の対象がありうるので、全部見てから強いほう
     # （deny > ask > allow）を返す。
     grok = payload.get("tool_name") == "run_terminal_command"
-    branch = find_protected_push(segments, cwd)
+    branch = find_protected_push(segments, scopes, cwd)
     push_reason = (
         f"git-guard: この push の宛先は '{branch}' です。"
         "main / master への push は人間が行います（AGENTS.md 最重要ルール）"

@@ -459,6 +459,15 @@ for cmd in "git push" "git push origin HEAD"; do
   assert_decision "push: 手前に checkout があれば無音: $cmd" \
     "(none)" "$(run_hook "git checkout -b x && $cmd" "$PUSH_REPO" | extract_decision)"
 done
+# コマンド置換の中の `cd` はサブシェルで実行され、外の場所は変わらない。
+cd_in_substitution=$(
+  cat <<'CMD'
+R="$(cd .. && pwd)"
+git push
+CMD
+)
+assert_decision "push: 置換の中の cd の後でも ask" \
+  "ask" "$(run_hook "$cd_in_substitution" "$PUSH_REPO" | extract_decision)"
 git -C "$PUSH_REPO" switch -q -c topic
 assert_decision "push: 作業ブランチの refspec 無しは無音" \
   "(none)" "$(run_hook "git push" "$PUSH_REPO" | extract_decision)"
@@ -492,7 +501,9 @@ export GIT_GUARD_TEST_BASE_REF="master"
 for cmd in \
   "gh pr merge 5 >/dev/null" \
   "gh pr merge --squash 5 > /tmp/out.log" \
-  "gh pr merge --squash --body 'X <x@example.com> -> y' 5"; do
+  "gh pr merge --squash --body 'X <x@example.com> -> y' 5" \
+  "gh pr merge --squash -A a@example.com 5" \
+  "gh pr merge -sb msg 5"; do
   : >"$GH_ARGS_FILE"
   assert_decision "読み方: deny: $cmd" "deny" "$(run_hook "$cmd" | extract_decision)"
   if grep -q '^pr view 5 ' "$GH_ARGS_FILE"; then
@@ -515,19 +526,13 @@ for cmd in "$substitution_on_lines" \
   assert_decision "読み方: deny: $cmd" "deny" "$(run_hook "$cmd" | extract_decision)"
 done
 
-ansi_quoted=$(
-  cat <<'CMD'
-git commit -m $'it\'s done' && git push origin master
-CMD
-)
 shift_then_push=$(
   cat <<'CMD'
 echo $((1 << n))
 git push origin master
 CMD
 )
-for cmd in "$ansi_quoted" \
-  "git push -o 'a>b' origin master" \
+for cmd in "git push -o 'a>b' origin master" \
   "out=\"\$(git push origin master 2>&1)\"; echo \"\$out\"" \
   "echo \"\`git push origin master\`\"" \
   "$shift_then_push" \
@@ -546,6 +551,12 @@ gh pr merge 12 --squash; echo $'a\'b' ; rm -rf ~/x ; echo '\'
 CMD
 )
 assert_silent "読み方: \$'…' に続くコマンドに allow を返さない" "$hidden_by_ansi_quote"
+hidden_by_pattern=$(
+  cat <<'CMD'
+gh pr merge 12 --squash; echo "${PATH%'"'}" ; rm -rf ~/x ; echo "${PATH%'"'}"
+CMD
+)
+assert_silent "読み方: \"\${x%'…'}\" に続くコマンドに allow を返さない" "$hidden_by_pattern"
 unset GIT_GUARD_TEST_BASE_REF
 
 log ""
