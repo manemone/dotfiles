@@ -483,6 +483,71 @@ for cmd in \
 done
 unset GIT_GUARD_TEST_BASE_REF
 
+# ── 5. リダイレクト・引用符・コマンド置換の読み方 ────────────────
+log "--- リダイレクト・引用符・コマンド置換 ---"
+
+# gh のスタブは対象によらず同じ base を返すので、PR 番号が `gh pr view` に
+# 渡ったことまで見る（番号が fd と読まれて落ちると、別の PR を調べてしまう）。
+export GIT_GUARD_TEST_BASE_REF="master"
+for cmd in \
+  "gh pr merge 5 >/dev/null" \
+  "gh pr merge --squash 5 > /tmp/out.log" \
+  "gh pr merge --squash --body 'X <x@example.com> -> y' 5"; do
+  : >"$GH_ARGS_FILE"
+  assert_decision "読み方: deny: $cmd" "deny" "$(run_hook "$cmd" | extract_decision)"
+  if grep -q '^pr view 5 ' "$GH_ARGS_FILE"; then
+    pass "読み方: PR 番号が gh pr view に渡る: $cmd"
+  else
+    fail "読み方: PR 番号が落ちた: $cmd (args: $(cat "$GH_ARGS_FILE"))"
+  fi
+done
+
+substitution_on_lines=$(
+  cat <<'CMD'
+out="$(
+gh pr merge 5 --squash
+)"
+CMD
+)
+for cmd in "$substitution_on_lines" \
+  "timeout -k 5 60 gh pr merge 5" \
+  "env -u X gh pr merge 5"; do
+  assert_decision "読み方: deny: $cmd" "deny" "$(run_hook "$cmd" | extract_decision)"
+done
+
+ansi_quoted=$(
+  cat <<'CMD'
+git commit -m $'it\'s done' && git push origin master
+CMD
+)
+shift_then_push=$(
+  cat <<'CMD'
+echo $((1 << n))
+git push origin master
+CMD
+)
+for cmd in "$ansi_quoted" \
+  "git push -o 'a>b' origin master" \
+  "out=\"\$(git push origin master 2>&1)\"; echo \"\$out\"" \
+  "echo \"\`git push origin master\`\"" \
+  "$shift_then_push" \
+  "timeout -k 5 60 git push origin master"; do
+  assert_decision "読み方: ask: $cmd" "ask" "$(run_hook "$cmd" | extract_decision)"
+done
+assert_silent "読み方: 単引用符の中の置換は実行されない" "git commit -m 'x \$(git push origin master)'"
+
+export GIT_GUARD_TEST_BASE_REF="permission-rules-cleanup"
+assert_decision \
+  "読み方: 引用符の中の < > があっても傘のマージは allow" \
+  "allow" "$(run_hook "gh pr merge 12 --squash --body 'Co-Authored-By: X <x@example.com>' && git log --format='%h <%an>' -3" | extract_decision)"
+hidden_by_ansi_quote=$(
+  cat <<'CMD'
+gh pr merge 12 --squash; echo $'a\'b' ; rm -rf ~/x ; echo '\'
+CMD
+)
+assert_silent "読み方: \$'…' に続くコマンドに allow を返さない" "$hidden_by_ansi_quote"
+unset GIT_GUARD_TEST_BASE_REF
+
 log ""
 if [ "$FAIL" -eq 0 ]; then
   log "=== git-guard.sh テスト: 全件成功 ==="

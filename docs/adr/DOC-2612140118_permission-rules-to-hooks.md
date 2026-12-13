@@ -73,7 +73,7 @@ Grok CLI は `~/.claude/settings.json` の `permissions` を読む。Grok を al
 - `gh pr merge` が1つだけで、判定が「保護ブランチでない」か「宣言あり」
 - ほかのコマンドが `cd`、`gh pr view` / `list` / `checks`、`git fetch` / `merge --ff-only` / `log` / `status` /
   `diff`、表示だけのコマンドに収まる（`git -c` などの全体オプション、`--output`、`--upload-pack` は除く）
-- コマンド置換・プロセス置換・ファイルへのリダイレクトが無く（`2>&1` と `/dev/null` は可）、全体を字句解析できた
+- コマンド置換・プロセス置換・`$'…'`・ファイルへのリダイレクトが無く（`2>&1` と `/dev/null` は可）、全体を字句解析できた
 
 過去30日の記録では、`gh pr merge` を含むコマンドはほとんどがこの種の連結だった。保護ブランチ向きの `deny` は、
 連結の形によらず返す。1つのコマンドに複数の対象があるときは、全部見て `deny` > `ask` > `allow` の強いほうを返す。
@@ -83,6 +83,13 @@ Grok CLI は `~/.claude/settings.json` の `permissions` を読む。Grok を al
 物理行ごとに字句解析すると、複数行のコミットメッセージや `"$(cat <<'EOF' … )"` の本文が素のコマンドに化け、
 本文に `git push origin master` と書いただけで止まる。引用符の中の改行では切らず、ヒアドキュメントの本文・
 行コメント・行末の `\` を落としてから `shlex` に渡す。
+
+`shlex` に渡すと引用符が外れ、`$'…'` やコマンド置換は解釈されない。引用符の内外が分かる段階で次の3つを済ませる。
+
+- リダイレクトは引用符の外にあるものだけを扱う（`--body 'A <a@example.com>'` の `<` は引数）。fd 番号は記号に
+  密着した数字だけ（`gh pr merge 5 >log` の `5` は PR 番号）
+- `$'…'` は `shlex` が同じ意味に読める引用に直す
+- `$(…)` とバッククォートの中身は、二重引用符の中でも別の行として同じ判定にかける
 
 ## 3. 却下案
 
@@ -97,6 +104,6 @@ Grok CLI は `~/.claude/settings.json` の `permissions` を読む。Grok を al
   （auto mode 以外では通常の確認）に任せる。`acceptEdits` で `allow` 済みの形は確認なしで通る。これらに人間の
   承認が要るという `AGENTS.md` の規則は変わらない
 - フックが失敗したとき、python3 が無いとき、Grok で信頼していないフォルダを開いたときは、push の歯止めも無い
-- `sh -c` の中、変数で組み立てた宛先、`--all` / `--mirror`、git の別名、`cd` のあとの refspec 無しの push は
+- `sh -c` の中、引用符の無いヒアドキュメント本文の中のコマンド置換、変数で組み立てた宛先、`--all` / `--mirror`、git の別名、`cd` のあとの refspec 無しの push は
   素通りする
 - 自前の `.claude/settings.json` に `ask` / `deny` を持つリポでは、Grok の確認が残る

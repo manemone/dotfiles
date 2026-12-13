@@ -103,6 +103,22 @@ REPO_FLAGS = {"-R", "--repo"}
 HEREDOC_RE = re.compile(
     r"""<<(?P<dash>-?)[ \t]*(?P<word>'[^'\n]*'|"[^"\n]*"|[^\s;&|()<>'"]+)"""
 )
+# `$'...'`。中の `\'` は閉じない。
+ANSI_QUOTE_RE = re.compile(r"""\$'((?:\\.|[^'\\])*)'""", re.S)
+REDIRECT_RE = re.compile(r"&>>?|>>|>&|>\||<&|<>|<|>")
+FD_RE = re.compile(r"(?<![^ \t\n;&|()])[0-9]+\Z")
+# scan() がリダイレクトの位置に置く語の1文字目（コマンドに現れない制御文字）。
+MARK = "\x01"
+
+# 後ろのコマンドをそのまま実行する語と、値を別の語で取るそのオプション。
+WRAPPERS = {
+    "command": set(),
+    "env": {"-u", "--unset", "-C", "--chdir"},
+    "nohup": set(),
+    "time": set(),
+    "timeout": {"-k", "--kill-after", "-s", "--signal"},
+}
+
 ASSIGNMENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\+?=")
 
 # `git` の全体オプションと `git push` のオプションのうち、値をスペース区切りで取るもの。
@@ -135,15 +151,32 @@ def scan(command):
     # (論理行のリスト, clean)。**引用符の中の改行では切らない。** 物理行ごとに
     # 見ると、複数行のコミットメッセージや `"$(cat <<'EOF' ...)"` の本文が素の
     # コマンドに化けて誤検知する。ヒアドキュメントの本文・行コメント・行末の
-    # `\` による継続もここで落とす。clean は、コマンド置換が無く、引用符と
-    # ヒアドキュメントがすべて閉じているときだけ True（allow を返す条件）。
-    lines, buf, stack, pending = [], [], [], []
-    clean = True
-    i, n = 0, len(command)
+    # `\` による継続もここで落とす。clean は、コマンド置換も `$'...'` も無く、
+    # 引用符とヒアドキュメントがすべて閉じているときだけ True（allow の条件）。
+    #
+    # 引用符の内外を知っているのはここだけなので、次の3つもここで済ませる:
+    # 引用符の外のリダイレクトは目印の語（REDIRECTS）に置き換える、`$'...'` は
+    # shlex が同じ意味に読める引用に直す、コマンド置換の中身は別の論理行にする。
+    lines, state = [], {"clean": True}
+    scan_span(command.replace(MARK, " "), 0, None, lines, state)
+    return lines, state["clean"]
+
+
+def scan_span(command, i, closer, lines, state):
+    # `i` から `closer`（コマンド置換の閉じ。最上位は None）までを読み、次の位置を
+    # 返す。置換の中身は、それを含む論理行の後ろに並べる（同じ行で手前にある
+    # `cd` を、中身の判定に効かせるため）。
+    buf, stack, pending, inner = [], [], [], []
+    n = len(command)
 
     def flush():
         lines.append("".join(buf))
+        lines.extend(inner)
         del buf[:]
+        del inner[:]
+
+    def redirect(kind):
+        buf.append(" " + MARK + kind + " ")
 
     while i < n:
         ch = command[i]
@@ -156,16 +189,20 @@ def scan(command):
                 buf.append(command[i : i + 2])
             i += 2
             continue
-        elif top == "$'":
-            if ch == "'":
-                stack.pop()
-        elif ch == "`":
-            clean = False
-        elif command.startswith("$(", i):
-            clean = False
-            stack.append("(")
-            buf.append("$(")
-            i += 2
+        elif ch == closer == "`":
+            i += 1
+            break
+        elif command.startswith("$((", i):
+            state["clean"] = False
+            stack += ["a", "a"]  # 算術式。中の `<<` はシフト
+            buf.append("$((")
+            i += 3
+            continue
+        elif ch == "`" or command.startswith("$(", i):
+            state["clean"] = False
+            start = i + (1 if ch == "`" else 2)
+            i = scan_span(command, start, "`" if ch == "`" else ")", inner, state)
+            buf.append("$SUB")
             continue
         elif top == '"':
             if ch == '"':
@@ -173,35 +210,52 @@ def scan(command):
         elif ch in "'\"":
             stack.append(ch)
         elif command.startswith("$'", i):
-            stack.append("$'")
-            buf.append("$'")
-            i += 2
-            continue
+            state["clean"] = False
+            match = ANSI_QUOTE_RE.match(command, i)
+            if match:
+                buf.append(shlex.quote(re.sub(r"\\([\\'])", r"\1", match.group(1))))
+                i = match.end()
+                continue
         elif ch == "#" and (i == 0 or command[i - 1] in " \t\n;&|()<>"):
             end = command.find("\n", i)
             i = n if end < 0 else end
             continue
         elif ch == "(":
-            if command[i - 1 : i] in ("<", ">"):
-                clean = False  # プロセス置換
-            stack.append("(")
+            arithmetic = top == "a" or command.startswith("((", i)
+            state["clean"] = state["clean"] and not command.startswith("((", i)
+            stack.append("a" if arithmetic else "(")
         elif ch == ")":
-            if top == "(":
+            if top in ("(", "a"):
                 stack.pop()
-        elif command.startswith("<<<", i):
-            buf.append("<<<")
+            elif closer == ")":
+                i += 1
+                break
+        elif top != "a" and ch in "<>" and command[i + 1 : i + 2] == "(":
+            state["clean"] = False  # プロセス置換。中身は `(` で区切られる
+            i += 1
+            continue
+        elif top != "a" and command.startswith("<<<", i):
+            redirect("R")
             i += 3
             continue
-        elif command.startswith("<<", i):
-            match = HEREDOC_RE.match(command, i)
-            # 数字だけの終端語は、算術式のシフト（`1<<2`）とみなす。
-            if match and not match.group("word").isdigit():
-                word = match.group("word")
-                delimiter = word.strip("'\"").replace("\\", "")
-                pending.append((delimiter, match.group("dash") == "-", word != delimiter))
-                buf.append(match.group(0))
-                i = match.end()
-                continue
+        elif top != "a" and command.startswith("<<", i) and heredoc_at(command, i):
+            match = heredoc_at(command, i)
+            word = match.group("word")
+            delimiter = word.strip("'\"").replace("\\", "")
+            pending.append((delimiter, match.group("dash") == "-", word != delimiter))
+            redirect("R")
+            buf.append(word)
+            i = match.end()
+            continue
+        elif top != "a" and REDIRECT_RE.match(command, i):
+            operator = REDIRECT_RE.match(command, i).group(0)
+            if operator[0] != "&":
+                # `2>&1` の `2` を引数と取り違えない。fd 番号は記号に密着した数字
+                # だけで、`gh pr merge 5 >log` の `5` は引数。
+                buf[:] = [FD_RE.sub("", "".join(buf))]
+            redirect("D" if operator == ">&" else "W" if ">" in operator else "R")
+            i += len(operator)
+            continue
         elif ch == "\n":
             for delimiter, dash, quoted in pending:
                 found = False
@@ -213,10 +267,10 @@ def scan(command):
                     found = (body.lstrip("\t") if dash else body) == delimiter
                     # 引用符の無い終端語では、本文の中のコマンド置換が実行される。
                     if not quoted and ("$(" in body or "`" in body):
-                        clean = False
-                clean = clean and found
+                        state["clean"] = False
+                state["clean"] = state["clean"] and found
             del pending[:]
-            if '"' not in stack and "'" not in stack and "$'" not in stack:
+            if '"' not in stack and "'" not in stack:
                 flush()
                 i += 1
                 continue
@@ -226,7 +280,15 @@ def scan(command):
         buf.append(ch)
         i += 1
     flush()
-    return lines, clean and not pending and not any(s != "(" for s in stack)
+    if pending or '"' in stack or "'" in stack:
+        state["clean"] = False
+    return i
+
+
+def heredoc_at(command, i):
+    # 数字だけの終端語は、算術式のシフト（`1<<2`）とみなす。
+    match = HEREDOC_RE.match(command, i)
+    return match if match and not match.group("word").isdigit() else None
 
 
 def lex(line):
@@ -252,17 +314,17 @@ def is_separator(token):
 
 def split_redirects(segment):
     # (リダイレクトを除いた語, ファイルへ書くリダイレクトがあるか) を返す。
-    # `2>&1` の `2` を引数と取り違えないよう、直前の fd 番号も落とす。
+    # リダイレクトは scan() が置いた目印の語で見分ける（引用符の中の `<` `>` は
+    # ただの引数）。
     words, writes = [], False
     i = 0
     while i < len(segment):
         token = segment[i]
-        if set(token) & set("<>"):
+        if token.startswith(MARK):
             target = segment[i + 1] if i + 1 < len(segment) else ""
-            if words and words[-1].isdigit():
-                words.pop()
-            if ">" in token and not (
-                target == "/dev/null" or (token == ">&" and target in ("1", "2", "-"))
+            kind = token[1:]
+            if target != "/dev/null" and (
+                kind == "W" or (kind == "D" and target not in ("1", "2", "-"))
             ):
                 writes = True
             i += 2
@@ -295,16 +357,18 @@ def parse_command(command):
 
 
 def program_words(words):
-    # 先頭の環境変数の代入と、後ろのコマンドをそのまま実行するだけの語を飛ばす。
+    # 先頭の環境変数の代入と、後ろのコマンドをそのまま実行するだけの語を、
+    # そのオプション（と値）ごと飛ばす。
     i = 0
     while i < len(words):
-        if ASSIGNMENT_RE.match(words[i]) or words[i] in ("command", "env", "nohup", "time"):
+        if ASSIGNMENT_RE.match(words[i]):
             i += 1
-        elif words[i] == "timeout":
+        elif words[i] in WRAPPERS:
+            wrapper = words[i]
             i += 1
             while i < len(words) and words[i].startswith("-"):
-                i += 1
-            i += 1  # 秒数
+                i += 2 if words[i] in WRAPPERS[wrapper] else 1
+            i += wrapper == "timeout"  # 秒数
         else:
             break
     return words[i:]
