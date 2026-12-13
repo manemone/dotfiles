@@ -557,6 +557,13 @@ gh pr merge 12 --squash; echo "${PATH%'"'}" ; rm -rf ~/x ; echo "${PATH%'"'}"
 CMD
 )
 assert_silent "読み方: \"\${x%'…'}\" に続くコマンドに allow を返さない" "$hidden_by_pattern"
+hidden_by_escaped_hash=$(
+  cat <<'CMD'
+gh pr merge 12 --squash -t Fix\ #12 && git push origin master
+CMD
+)
+assert_silent "読み方: \\ # の後ろのコマンドに allow を返さない" "$hidden_by_escaped_hash"
+assert_silent "読み方: (( … > file) …) に allow を返さない" 'gh pr merge 12 --squash && ((echo x > f1); echo y)'
 unset GIT_GUARD_TEST_BASE_REF
 
 log ""
