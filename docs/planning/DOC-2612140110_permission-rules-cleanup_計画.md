@@ -20,7 +20,7 @@ dotfiles が配る `ask`（63件）と `deny`（24件）のせいで、権限の
 | 孫 | ブランチ | 内容 | 状況 |
 |---|---|---|---|
 | 1 | `prc-01-push-guard` | `git-guard.sh` に `main` / `master` への `git push` の判定を足し、`permissions.ask` を消す。ADR | ✅ PR #274 マージ済 |
-| 2 | `prc-02-secret-guard` | 秘密ファイルのフックを足し、`permissions.deny` を消す。Grok で切り分けを取り直す | 🔄 実装中 |
+| 2 | `prc-02-secret-guard` | 秘密ファイルのフックを足し、`permissions.deny` を消す。Grok で切り分けを取り直す | ✅ PR #275 マージ済 |
 
 依存: 孫2 は孫1 のマージ後に spawn する（どちらも `claude/settings.json`・`claude/README.md`・`AGENTS.md`・
 `tests/deploy_smoke.sh`・同じ ADR を触り、孫2 は孫1 が触る `git-guard.sh` の字句解析を使う）。
@@ -307,6 +307,12 @@ push が拒否されることを確かめる。Grok の使用量を少し使う�
   `allow` を返さないことにした。過去30日の `gh pr merge` を含むコマンドのうち、ほかの条件で外れない574件で `#` を含むのは13件
 - 2026-12-14: 孫1（PR #274）をマージし、`tests/git_guard_test.sh`・`tests/deploy_smoke.sh`・`bin/tests` の全件と lint・
   `./deploy-all.sh --dry-run` を傘ブランチで確認。設計2 の「字句解析の共有」を、孫1 の実装に合わせて書き直した。孫2 を spawn
+- 2026-12-14: 孫2（PR #275）をマージし、`tests/git_guard_test.sh`・`tests/secret_guard_test.sh`・`tests/compact_reminder_test.sh`・
+  `tests/deploy_smoke.sh`・`bin/tests` の全件と lint・`./deploy-all.sh --dry-run`・`doc-id verify` を傘ブランチで確認。配布物の
+  `permissions` は `allow` と `defaultMode` だけになった。レビューの指摘で、秘密ファイルの基準に会話を始めたディレクトリ
+  （`CLAUDE_PROJECT_DIR`）を足し、前からあるフック3本も含めて python を `-I` 付きで起動するようにした（開いているリポの
+  `json.py` などを実行しないため）。Grok では、4.2 の5つの形が全部実行され、ダミーの秘密ファイルの読み取りと bare リポの
+  `master` への push が拒否された（孫2 の確認。`CLAUDE_PROJECT_DIR` が Grok で渡ることは付属の文書で見ただけで、実測していない）
 
 ## 最終 PR で人間に確認すること
 
