@@ -349,9 +349,6 @@ assert_silent "傘の rebase 追随" "git rebase origin/master"
 assert_silent \
   "傘ブランチへの force-with-lease" \
   "git push --force-with-lease origin git-guard-regressions"
-assert_silent \
-  "孫ブランチへの force-with-lease（refspec 省略）" \
-  "git push --force-with-lease"
 assert_silent "孫ブランチの初回 push" "git push -u origin ph-01-foo"
 assert_silent "読み取り専用の連結: cd && git status" "cd /home/x/repo && git status"
 assert_silent \
@@ -469,8 +466,10 @@ CMD
 assert_decision "push: 置換の中の cd の後でも ask" \
   "ask" "$(run_hook "$cd_in_substitution" "$PUSH_REPO" | extract_decision)"
 git -C "$PUSH_REPO" switch -q -c topic
-assert_decision "push: 作業ブランチの refspec 無しは無音" \
-  "(none)" "$(run_hook "git push" "$PUSH_REPO" | extract_decision)"
+for cmd in "git push" "git push --force-with-lease"; do
+  assert_decision "push: 作業ブランチの refspec 無しは無音: $cmd" \
+    "(none)" "$(run_hook "$cmd" "$PUSH_REPO" | extract_decision)"
+done
 
 # ── 4. allow はコマンド全体に効くので、傘のマージの手順の形に限る ──
 log "--- gh pr merge の allow の範囲 ---"
