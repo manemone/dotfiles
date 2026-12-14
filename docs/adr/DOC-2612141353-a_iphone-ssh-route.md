@@ -23,7 +23,8 @@ iPhone（Tailscale + Heeler）
 
 - WSL の `sshd` は `127.0.0.1:2222` だけで待ち受け、鍵だけを受け付ける
   - WSL の `networkingMode=mirrored` ではポートを Windows と共有する。既定の `0.0.0.0:22` は Windows の `sshd` と衝突して起動に失敗した（実測）
-  - ループバックだけなら LAN に公開されず、Windows と Hyper-V のファイアウォールを変えなくてよい
+  - ループバックだけなら LAN に公開されず、Windows と Hyper-V のファイアウォールを手で変えなくてよい
+    （Windows の Tailscale は、インストール時に受信許可の規則を自分で足す。§3）
 - Tailscale は Windows 側だけに入れる（Tailscale の公式の勧め）。Funnel は使わない
 - Heeler は Herdr のプラグインと iPhone のアプリ。試験したプラグインのコミットは `6fe837bd9c2fdc470bc35c1339f960df050e575c`
 - Heeler の通知はオフにする
@@ -33,6 +34,11 @@ iPhone（Tailscale + Heeler）
 ## 3. 届く範囲と引き受けるリスク
 
 - 同じ tailnet の機器は 2222番に接続できる。ログインには `authorized_keys` に登録した鍵が要る
+- **tailnet から届くのは 2222番だけではない。** Windows の Tailscale は、Tailscale のアドレス宛てをプロトコルもポートも
+  制限せず許可する受信規則（`Tailscale-In`）を足す。tailnet のアクセス制御を絞らなければ、Windows が全アドレスで
+  待ち受けているサービス（Windows の `sshd`、ファイル共有など）にも、tailnet の機器から接続を試せる。WSL の `sshd` の
+  「鍵だけを受け付ける」設定は、それらには効かない。絞る手順は導入の手順書にある（未試験）。絞るかは、採否と一緒に
+  持ち主が決める
 - **ペアリングした iPhone の鍵は制限なしで `authorized_keys` に足される**（プラグインの `src/pair-accept.js` で確認）。
   iPhone を使える人は、このマシンに普通の SSH ログインができる
 - 通知をオンにした場合は、開発者の中継サーバを通る（本文は暗号化、件数や時刻は平文。コードを読んだ範囲）。
@@ -74,5 +80,8 @@ iPhone（Tailscale + Heeler）
 
 - Muse Code の承認
 - LAN の別の機器から届かないこと
+- tailnet のアクセス制御を `tcp:2222` だけに絞ること
+- 手順書の順番（設定を置いてから `openssh-server` を入れる）での新規インストール。試験では、入れた後に設定を置いた
+- 停止のときに、張られたままの SSH 接続を切る手順
 - Windows や WSL を再起動した後に、`sshd` と `tailscale serve` が戻ること
 - iPhone を失くしたときの手順の実施
