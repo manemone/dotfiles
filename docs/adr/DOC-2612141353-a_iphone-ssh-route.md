@@ -64,9 +64,9 @@ iPhone（Tailscale + Heeler）
   ペアリングの後にホストの経路を内蔵の方へ切り替える操作は試していない
 - **ふだんの設定では、Grok と Codex の承認はほとんど発生しない。** 試験したマシンでは、Grok は常に自動承認で
   `~/.claude/settings.json` の allow も読み、Codex は承認を自動レビューに回す。試験の会話だけ、承認を聞く指定で起動した。
-- **Muse Code も、ふだんの設定では承認がほとんど発生しない。** 既定では、承認を LLM の審査係が自動で判定し、
-  サンドボックスの内側の操作は聞かれもしない。審査係をオフにしただけでは、ワークスペース内の `touch` は承認なしで通った。
-  試験の会話だけ `--approval-mode untrusted` で起動した。
+- **Muse Code も、ふだんの設定では承認がほとんど発生しない。** 既定では、承認を LLM の approval judge（`--approval-judge`、既定 on）が自動で判定し、
+  サンドボックスの内側の操作は聞かれもしない。`--approval-judge off` にしただけでは、ワークスペース内の `touch` は承認なしで通った。
+  試験の会話だけ `--approval-mode untrusted --approval-judge off` で起動した。
   各エージェントの権限の設定は、この ADR では変えない
 
 ## 5. ほかの方法
