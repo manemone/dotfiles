@@ -2213,10 +2213,26 @@ assert d == {"schema_version": 2, "tui": {"theme": "machine", "notice_shown": Tr
     log "$out"
   fi
 
+  # 個人指示: ~/.config/muse/AGENTS.md は、claude/CLAUDE.md に CLAUDE.machine.md を
+  # 埋め込んだ生成物への symlink になり、uninstall で生成物ごと消える。
+  printf 'dummy-machine-line\n' >"$prefix/CLAUDE.machine.md"
+  wait_for_next_second
+  out="$(run_deploy "$sbx" --force --only muse 2>&1)"
+  assert_symlink "$sbx/.config/muse/AGENTS.md" "$prefix/muse/AGENTS.md"
+  if grep -qx 'dummy-machine-line' "$prefix/muse/AGENTS.md" 2>/dev/null &&
+    ! grep -q '^@~/.claude/CLAUDE.machine.md' "$prefix/muse/AGENTS.md" 2>/dev/null; then
+    pass "muse: AGENTS.md に CLAUDE.machine.md が埋め込まれている"
+  else
+    fail "muse: 生成した AGENTS.md の中身が想定と違う"
+    log "$out"
+  fi
+
   out="$(run_uninstall "$sbx" --force --only muse 2>&1)"
   rc=$?
   if [ "$rc" -eq 0 ]; then
     assert_real_file "$dst"
+    assert_not_exists "$sbx/.config/muse/AGENTS.md"
+    assert_not_exists "$prefix/muse"
   else
     fail "uninstall.sh --force --only muse が失敗 (exit=$rc)"
     log "$out"

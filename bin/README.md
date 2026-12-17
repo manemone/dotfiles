@@ -749,24 +749,25 @@ GitHub token形式（`ghp_...` 等 / `github_pat_...`）に一致する値、キ
 `~/.claude/CLAUDE.machine.md`（実体は世代を経由しない固定パス。詳細は
 [claude/README.md](../claude/README.md)）。Claude Code / OpenCode はこのファイルを live に
 読むため、編集するだけで即座に反映される。Grok は `~/.grok/rules/` の symlink 経由で読み、
-次に始めた会話から反映される。**Codex だけは別ファイルを追加で読み込む手段が
+次に始めた会話から反映される。**Codex と Muse は別ファイルを追加で読み込む手段が
 無い**ため（`AGENTS.override.md` は存在しても置き換えであって追加読み込みではないことを
 確認済み — [ADR DOC-2609162327](../docs/adr/DOC-2609162327_claude-md-machine-local-tone.md)
 §6）、`claude/CLAUDE.md` + `CLAUDE.machine.md` を連結生成した実ファイルを別途持っており、
-これを再生成しない限り Codex には反映されない。`persona` はこの再生成も含めて、どのエージェントでも
+これを再生成しない限り Codex には反映されない（Muse も `~/.config/muse/AGENTS.md` へ同じ仕組みで
+連結生成した実ファイルを持つ。ADR DOC-2612171738）。`persona` はこの再生成も含めて、どのエージェントでも
 共通で「パーソナライズを変えるときの入口」を1つにするコマンド。
 
 ```bash
-# $EDITOR で CLAUDE.machine.md を開き、閉じたら Codex 向け生成物を自動で再生成する
+# $EDITOR で CLAUDE.machine.md を開き、閉じたら Codex・Muse 向け生成物を自動で再生成する
 persona
 
-# 編集せず、Codex 向け生成物だけを再生成する
+# 編集せず、Codex・Muse 向け生成物だけを再生成する
 # （CLAUDE.machine.md を別の手段で書き換えた後など）
 persona --regen
 ```
 
-- Codex がこのマシンに未導入（`${CODEX_HOME:-$HOME/.codex}` が存在しない）の場合、再生成は
-  スキップされる（何もしないログを出して正常終了する — `codex/deploy.sh` と同じ判断基準）
+- Codex（`${CODEX_HOME:-$HOME/.codex}`）・Muse（`${XDG_CONFIG_HOME:-$HOME/.config}/muse`）は、
+  このマシンに未導入（ディレクトリが存在しない）の場合、それぞれ再生成がスキップされる（何もしないログを出して正常終了する — `codex/deploy.sh` と同じ判断基準）
 - 生成ロジックは `codex/deploy.sh` と共有しており（`shared/helpers.sh` の
   `generate_codex_agents_md()`）、二重管理していない
 - **redeploy は不要。** どちらのモードも `~/.claude/CLAUDE.machine.md` の実体

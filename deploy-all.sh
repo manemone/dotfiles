@@ -301,6 +301,13 @@ cmd_status() {
   else
     log_info "Codex generated AGENTS.md: $_cs_codex_agents_md_path (not created yet — created on next 'deploy-all.sh --only codex' if Codex is installed, or via 'persona --regen')"
   fi
+
+  _cs_muse_agents_md_path="$(dotfiles_muse_agents_md_path)"
+  if [ -f "$_cs_muse_agents_md_path" ]; then
+    log_info "Muse generated AGENTS.md: $_cs_muse_agents_md_path (exists)"
+  else
+    log_info "Muse generated AGENTS.md: $_cs_muse_agents_md_path (not created yet — created on next 'deploy-all.sh --only muse' if Muse is installed, or via 'persona --regen')"
+  fi
   printf '\n'
 
   log_info "Link health (\$HOME):"
@@ -513,6 +520,8 @@ cmd_rollback() {
   log_info "Note: ~/.codex/AGENTS.md is a symlink, but to a generated file outside any"
   log_info "generation — rollback does not regenerate it. Run 'persona --regen' (or"
   log_info "re-run codex/deploy.sh) from the target generation if it also needs to go back."
+  log_info "Note: ~/.config/muse/AGENTS.md (Muse) is the same kind of generated file; the same"
+  log_info "'persona --regen' (or re-running muse/deploy.sh) applies to it."
   # Grok's managed_config.toml and Muse's settings.json are real files too
   # (ADR DOC-2612130308), so switching current leaves them as last deployed.
   log_info "Note: rollback does not revert Grok's managed_config.toml (which may set"
@@ -580,6 +589,8 @@ cmd_dev() {
   log_info "Note: ~/.codex/AGENTS.md is a symlink, but to a generated file outside any"
   log_info "generation — entering dev mode does not regenerate it. Run 'persona --regen'"
   log_info "(or re-run codex/deploy.sh) if it also needs to pick up this working tree."
+  log_info "Note: ~/.config/muse/AGENTS.md (Muse) is the same kind of generated file; the same"
+  log_info "'persona --regen' (or re-running muse/deploy.sh) applies to it."
   return 0
 }
 

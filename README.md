@@ -15,7 +15,7 @@ Easily deployable, cross-platform dotfiles managed with [mise](https://mise.jdx.
 | **codex** | Codex CLI global instructions (`AGENTS.md` symlinked from a generated concatenation of `claude/CLAUDE.md` + machine-local personalization) | — (built-in) |
 | **opencode** | OpenCode global instructions (`AGENTS.md` symlinked from `claude/CLAUDE.md`; `opencode.json` wires in machine-local personalization) | — (built-in) |
 | **grok** | Grok CLI machine-local personalization (`~/.grok/rules/`) and default settings (`~/.grok/managed_config.toml`); instructions, skills and hooks are read by Grok from `~/.claude` | — (built-in) |
-| **muse** | Muse Code default and machine-local settings, merged into `~/.config/muse/settings.json` | — (needs python3) |
+| **muse** | Muse Code default and machine-local settings, merged into `~/.config/muse/settings.json`; `~/.config/muse/AGENTS.md` symlinked to a generated file (`claude/CLAUDE.md` + machine-local personalization) | — (needs python3) |
 | **windows-terminal** | Windows Terminal appearance on WSL2 (Dracula, UDEV Gothic, opacity), merged into Windows-side `settings.json`; installs the font | — (needs jq, curl, unzip) |
 
 ## Supported Platforms
