@@ -8269,6 +8269,9 @@ def cmd_ingest(args):
             print(f"{name} session files scanned:          {result[f'{name}_files_scanned']}")
             print(f"{name} session files with new data:    {result[f'{name}_files_with_new_data']}")
             print(f"{name} usage.message in this run:      {result[f'{name}_usage_messages']}")
+            if name == "grok":
+                # written / replaced には grok の usage.model_calls（実モデルごとの呼び出し回数）も含まれる。
+                print(f"grok usage.model_calls in this run:    {result['grok_model_call_rows']}")
     if not result["since_used"]:
         print(f"transcript lines quarantined:         {result['quarantined']}")
     else:
