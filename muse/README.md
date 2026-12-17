@@ -18,6 +18,7 @@ Muse Code（`muse`）の設定を配る。Muse の `settings.json` は Muse 自�
 - `settings.json` かマシン固有のファイルが JSON として読めないときは、何も書かずに失敗する
 - 中身が変わらなければ書かない
 - `uninstall.sh` は `settings.json` を消さない
+- 個人指示は `AGENTS.md` として別に配る（§4）
 - 書き直しには `python3` が要る
 
 ## 1. Requirements
@@ -45,12 +46,23 @@ Muse Code（`muse`）の設定を配る。Muse の `settings.json` は Muse 自�
 既定かマシン固有の値に戻る。マシン固有のファイルから項目を消しても、書き込み済みの値は `settings.json`
 に残るので、要らなければそちらも消す。`mcpServers` は認証情報を含みうるので、既定には入れない。
 
-## 4. 個人指示（`CLAUDE.md`）
+## 4. 個人指示（`AGENTS.md`）
 
-Muse 1.4.28 を一時ディレクトリの `HOME` と `--provider echo` で確かめた結果:
+Muse Code 1.5.0 を一時ディレクトリの `HOME` と `--provider echo` で確かめた結果（1.4.28 から変わらない）:
 
 - `~/.claude/CLAUDE.md` は user の指示として読まれる
-- `@~/.claude/CLAUDE.machine.md` の行は展開されないので、**マシンごとの人格のパーソナライズは届かない**
-- `~/.config/muse/AGENTS.md` か `~/.config/muse/CLAUDE.md` を置くと、`~/.claude/CLAUDE.md` の**代わりに**
-  読まれる。追加で読ませる置き場ではないので、dotfiles はここへ何も置かない
+- `@~/.claude/CLAUDE.machine.md` の行は展開されないので、そのままでは**マシンごとの人格のパーソナライズは届かない**
+- `~/.config/muse/AGENTS.md` か `CLAUDE.md` を置くと、`~/.claude/CLAUDE.md` の**代わりに**読まれる
+  （追加ではない）。symlink でも読まれる
+- `~/.config/muse/rules/` のようなユーザー単位の追加の置き場は無い
 - `~/.claude/skills/` のスキルは Muse が自分で読む
+
+そこで `deploy.sh` は、`claude/CLAUDE.md` の `@` の行を `CLAUDE.machine.md` の中身に置き換えた生成物
+（`${XDG_DATA_HOME:-~/.local/share}/dotfiles/muse/AGENTS.md`。世代の外の固定パス）を作り、
+`~/.config/muse/AGENTS.md` からその生成物へ symlink を張る。Codex と同じ仕組みで、生成の処理も共有する
+（[codex/README.md](../codex/README.md)）。
+
+- `CLAUDE.machine.md` を編集したら `persona`（編集して再生成）か `persona --regen`（再生成だけ）を実行する。
+  再配布は要らない
+- 既存の `~/.config/muse/AGENTS.md` が実ファイルなら `.backup` へ退避してから symlink を張る
+- `uninstall.sh` は symlink と生成物を消す（`settings.json` は消さない）

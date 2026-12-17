@@ -13,7 +13,7 @@ SCRIPT_DIR=$(
 resolve_deploy_src
 
 log_hr
-log_info "Deploying: muse (Muse Code settings)"
+log_info "Deploying: muse (Muse Code settings and personal instructions)"
 
 # --- Only deploy if Muse is actually installed on this machine ---
 # Same judgment as grok/deploy.sh (ADR DOC-2608272128 §2.3): never create
@@ -120,4 +120,31 @@ case "$_result" in
   would-write) log_info "[DRY-RUN] Would merge muse settings into $SETTINGS_DST" ;;
   *) log_ok "Merged muse settings into $SETTINGS_DST" ;;
 esac
+
+# --- Personal instructions (ADR DOC-2612130308 §3.3) ---
+# Muse does not expand the `@~/.claude/CLAUDE.machine.md` import, and a
+# ~/.config/muse/AGENTS.md replaces ~/.claude/CLAUDE.md instead of adding to
+# it, so symlink a generated file that already holds both (as codex does).
+GENERATED_AGENTS_MD="$(dotfiles_muse_agents_md_path)"
+BASE_CLAUDE_MD="$DOTFILES_DEPLOY_SRC/claude/CLAUDE.md"
+MACHINE_MD_PATH="$(dotfiles_machine_md_path)"
+FAIL=0
+
+if [ "${DRY_RUN:-0}" -eq 1 ]; then
+  log_info "[DRY-RUN] Would generate: $GENERATED_AGENTS_MD (claude/CLAUDE.md + $MACHINE_MD_PATH)"
+elif generate_codex_agents_md "$BASE_CLAUDE_MD" "$MACHINE_MD_PATH" "$GENERATED_AGENTS_MD"; then
+  log_ok "Generated: $GENERATED_AGENTS_MD"
+else
+  log_error "Failed to generate: $GENERATED_AGENTS_MD"
+  FAIL=1
+fi
+
+symlink_backup "$GENERATED_AGENTS_MD" "$MUSE_DIR/AGENTS.md" || FAIL=1
+
+if [ "$FAIL" -ne 0 ]; then
+  log_error "muse deployment completed with errors."
+  exit 1
+fi
+
 log_ok "muse deployment complete."
+log_info "Tip: after editing CLAUDE.machine.md, run 'persona --regen' to refresh Muse's AGENTS.md."

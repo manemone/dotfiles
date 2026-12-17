@@ -191,12 +191,8 @@ for _tool in $TOOLS; do
     continue
   fi
 
-  # muse merges into a settings.json that also holds Muse's own data, so it
-  # is left in place.
-  if [ "$_tool" = "muse" ]; then
-    log_info "Nothing to remove for muse (its settings.json holds Muse's own data and is kept)."
-    continue
-  fi
+  # muse: only the AGENTS.md link and its generated file are removed; its
+  # settings.json holds Muse's own data and is kept (not in links_for_tool).
 
   if [ -z "$_links" ] && [ -z "$_generated" ] && [ -z "$_skills_src" ]; then
     log_warn "No link list defined for '$_tool'. Skipping."
@@ -381,17 +377,21 @@ for _tool in $TOOLS; do
   # it (e.g. codex was in scope but ~/.codex didn't exist, so
   # codex/deploy.sh's early-return skipped generation entirely) doesn't
   # print a misleading "Removed" for a directory that was never there.
-  if [ "$_tool" = "codex" ]; then
-    _codex_generated_dir="$(dirname "$(dotfiles_codex_agents_md_path)")"
-    if [ -d "$_codex_generated_dir" ]; then
-      if [ "${DRY_RUN:-0}" -eq 1 ]; then
-        printf '[DRY-RUN] rm -rf %s\n' "$_codex_generated_dir"
-      elif _dotfiles_safe_rmdir "$_codex_generated_dir" "$DOTFILES_PREFIX"; then
-        log_ok "Removed generated Codex AGENTS.md: $_codex_generated_dir"
-      else
-        log_error "Failed to remove generated Codex AGENTS.md directory: $_codex_generated_dir"
-        OVERALL_OK=1
-      fi
+  # muse gets the same treatment (muse/deploy.sh generates
+  # dotfiles_muse_agents_md_path() the same way).
+  _generated_dir=""
+  case "$_tool" in
+    codex) _generated_dir="$(dirname "$(dotfiles_codex_agents_md_path)")" ;;
+    muse) _generated_dir="$(dirname "$(dotfiles_muse_agents_md_path)")" ;;
+  esac
+  if [ -n "$_generated_dir" ] && [ -d "$_generated_dir" ]; then
+    if [ "${DRY_RUN:-0}" -eq 1 ]; then
+      printf '[DRY-RUN] rm -rf %s\n' "$_generated_dir"
+    elif _dotfiles_safe_rmdir "$_generated_dir" "$DOTFILES_PREFIX"; then
+      log_ok "Removed generated AGENTS.md ($_tool): $_generated_dir"
+    else
+      log_error "Failed to remove generated AGENTS.md directory ($_tool): $_generated_dir"
+      OVERALL_OK=1
     fi
   fi
 done

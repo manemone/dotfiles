@@ -52,6 +52,19 @@ symlink にすると、同期の書き込みが世代の中へ届きうるため
 ファイルは上書きしない。`schema_version` は本体の値なので上書きせず、無いときだけ `1` を補う。
 `mcpServers` は認証情報を含みうるので既定に入れない。
 
-### 3.3 `CLAUDE.machine.md` は Muse に届けない
+### 3.3 `CLAUDE.machine.md` は連結した生成物で Muse に届ける
 
-届けるには `CLAUDE.md` と連結した生成物を `~/.config/muse/` に置く必要がある。今回は作らない。
+当初は届けず、「届けるには `CLAUDE.md` と連結した生成物を `~/.config/muse/` に置く必要がある。今回は
+作らない」としていた。マシンごとの人格のパーソナライズ（口調）を Muse にも効かせたいという要望が出たため、
+作る方へ変える（2026-12-17）。
+
+Muse 1.5.0 で確かめ直した結果は 1.4.28 と同じで、`~/.config/muse/AGENTS.md`・`CLAUDE.md` は
+`~/.claude/CLAUDE.md` の置き換えになり（symlink でも読まれる）、`@` の行は展開されず、ユーザー単位で
+追加の指示を置く場所も無かった。このため方式は Codex と同じにする（ADR DOC-2609162327 §6）。
+`claude/CLAUDE.md` の `@~/.claude/CLAUDE.machine.md` の行を `CLAUDE.machine.md` の中身に置き換えた生成物を
+世代の外の固定パス（`<prefix>/muse/AGENTS.md`）に作り、`~/.config/muse/AGENTS.md` から symlink する。
+生成は `generate_codex_agents_md()` を共有する。`persona` が Codex と同じく再生成し、`uninstall.sh` は
+symlink と生成物を消す。
+
+却下した案: `CLAUDE.machine.md` だけを指す symlink。置き換えなので `claude/CLAUDE.md` の内容が Muse から
+消える。

@@ -7,12 +7,12 @@ set -euo pipefail
 #
 # Claude Code, OpenCode and Grok read CLAUDE.machine.md live (an `@` import,
 # an `instructions` path and a symlink under $GROK_HOME/rules/,
-# respectively), so editing it is enough for those three. Codex has neither mechanism — it can only read a real, pre-rendered
+# respectively), so editing it is enough for those three. Codex and Muse have neither mechanism — they can only read a real, pre-rendered
 # AGENTS.md with the personalization content already baked in (see
 # codex/deploy.sh and generate_codex_agents_md() in shared/helpers.sh for
 # why: Codex's AGENTS.override.md REPLACES rather than adds to AGENTS.md).
 # `persona` is the one command that closes that gap for Codex without
-# requiring a redeploy: it edits CLAUDE.machine.md, then regenerates
+# requiring a redeploy (Muse is handled the same way, see muse/deploy.sh): it edits CLAUDE.machine.md, then regenerates
 # Codex's AGENTS.md from it. `persona --regen` does the regeneration step
 # alone (e.g. after editing CLAUDE.machine.md by some other means).
 
@@ -40,14 +40,14 @@ unset _persona_src _persona_link_dir
 usage() {
   cat <<'USAGE'
 usage:
-  persona            $EDITOR で CLAUDE.machine.md を編集し、閉じたら Codex 向け
+  persona            $EDITOR で CLAUDE.machine.md を編集し、閉じたら Codex・Muse 向け
                       の AGENTS.md を再生成する
-  persona --regen     編集せず、Codex 向けの AGENTS.md だけを再生成する
+  persona --regen     編集せず、Codex・Muse 向けの AGENTS.md だけを再生成する
   persona --help      このヘルプを表示する
 
 CLAUDE.machine.md はこのマシンでの人格のパーソナライズ（口調・一人称/二人称・
 キャラクター付けなど）を書く場所（Claude Code / OpenCode はここを編集した瞬間に、
-Grok は次に始めた会話から反映される。Codex だけ再生成が要る — 上記参照）。
+Grok は次に始めた会話から反映される。Codex と Muse は再生成が要る — 上記参照）。
 USAGE
 }
 
@@ -61,6 +61,26 @@ regen_codex() {
 
   resolve_deploy_src
   generated="$(dotfiles_codex_agents_md_path)"
+  if generate_codex_agents_md "$DOTFILES_DEPLOY_SRC/claude/CLAUDE.md" "$MACHINE_MD" "$generated"; then
+    log_ok "Regenerated: $generated"
+  else
+    log_error "Failed to regenerate: $generated"
+    return 1
+  fi
+}
+
+# Muse neither expands the `@` import nor adds ~/.config/muse/AGENTS.md to
+# ~/.claude/CLAUDE.md (it replaces it), so it needs the same baked-in file.
+regen_muse() {
+  local muse_home generated
+  muse_home="$(skill_agent_home muse)"
+  if [ ! -d "$muse_home" ]; then
+    log_info "Muse is not installed on this machine ($muse_home does not exist) — skipping regeneration."
+    return 0
+  fi
+
+  resolve_deploy_src
+  generated="$(dotfiles_muse_agents_md_path)"
   if generate_codex_agents_md "$DOTFILES_DEPLOY_SRC/claude/CLAUDE.md" "$MACHINE_MD" "$generated"; then
     log_ok "Regenerated: $generated"
   else
@@ -98,3 +118,4 @@ if [ "$MODE" = "edit" ]; then
 fi
 
 regen_codex
+regen_muse
