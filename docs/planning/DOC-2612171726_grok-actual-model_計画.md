@@ -205,6 +205,7 @@ ADR には、調査で分かった `session.sqlite` の形（本文を含まな�
 - 2026-12-18: 上限が戻った後に OpenTelemetry の出力を確かめ直した。`grok_code.api_request` は呼び出しごとにトークン数を持つが、
   `model` 属性には選んだモデル指定（`default`）が入り、実モデル名は入らなかった（同じ呼び出しの実モデル名は `session.sqlite` に
   出ていた）。トークン指標 `grok_code.token.usage` の `model` も同じく `default`。OpenTelemetry から実モデル別のトークン数は取れない
+- 2026-12-18: この結果を受けて持ち主が後追いの孫を足さずに進めることを了承し、最終 PR（base `master`）を作る
 
 ## 最終 PR で人間に確認すること
 
