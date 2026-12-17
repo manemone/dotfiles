@@ -6630,6 +6630,44 @@ class GrokMuseIngestTests(OcwMeterTestCase):
             "OCW_METER_GROK_SESSIONS_DIR": str(self.grok), "OCW_METER_MUSE_SESSIONS_DIR": str(self.muse)})
         self.assertEqual(report.returncode, 0, report.stderr)
         self.assertRegex(report.stdout, r"xai/default:\n(    .*\n)*    calls by actual model: model-a 4 / model-b 1\n")
+        # 親が消える・読めない・作成時刻が無い、のどれでも、同じ呼び出しを二重に数えない
+        def per_session(prefix):
+            return {k.split(":")[2] + ":" + k.split(":")[3]: e["calls"] for k, e in self._call_events().items()
+                    if k.startswith(f"calls:grok:{prefix}")}
+        one = [self._turn("t5", "2026-12-13T00:00:05Z", {"default": (1, 0, 0, 1)})]
+        self._grok_session("p1", 5000, one)
+        self._grok_sqlite("p1", [("x1", "model-a"), ("x2", "model-a")])
+        self._grok_session("c1", 6000, [self._turn("t6", "2026-12-13T00:00:06Z", {"default": (1, 0, 0, 1)})])
+        self._grok_sqlite("c1", [("x1", "model-a"), ("x2", "model-a"), ("x3", "model-a")])
+        self._ingest()
+        self.assertEqual(per_session("p1") | per_session("c1"), {"p1:model-a": 2, "c1:model-a": 1})
+        shutil.rmtree(self.grok / "p1")  # 親のディレクトリが消えても、子は親の分を数え直さない
+        self._ingest()
+        self.assertEqual(per_session("p1") | per_session("c1"), {"p1:model-a": 2, "c1:model-a": 1})
+        self._grok_session("p2", 7000, [self._turn("t7", "2026-12-13T00:00:07Z", {"default": (1, 0, 0, 1)})])
+        (self.grok / "p2" / "session.sqlite").write_bytes(b"not a database")  # 親が一度読めない
+        self._grok_session("c2", 8000, [self._turn("t8b", "2026-12-13T00:00:08Z", {"default": (1, 0, 0, 1)})])
+        self._grok_sqlite("c2", [("y1", "model-a"), ("y2", "model-b")])
+        self._ingest()
+        self.assertEqual(per_session("c2"), {"c2:model-a": 1, "c2:model-b": 1})  # 親が読めるまでの仮の値
+        (self.grok / "p2" / "session.sqlite").unlink()
+        self._grok_sqlite("p2", [("y1", "model-a"), ("y2", "model-b")])
+        self._ingest()
+        self.assertEqual(per_session("p2") | per_session("c2"),
+                         {"p2:model-a": 1, "p2:model-b": 1, "c2:model-a": 0, "c2:model-b": 0})
+        # createdAtMs が無いセッションは、取り込み直しでターンが増えても同じ行を置き換える
+        self._grok_session("n3", 9000, one)
+        (self.grok / "n3" / "meta.json").write_text("{}")
+        for updated, calls in (("2026-11-30T23:00:00Z", [("z1", "model-a")]),
+                               ("2026-12-01T01:00:00Z", [("z1", "model-a"), ("z2", "model-a")])):
+            (self.grok / "n3" / "usage.json").write_text(json.dumps({"sessionId": "n3", "updatedAt": updated, "turns": one}))
+            self._grok_sqlite("n3", calls)
+            self._ingest()
+        rows = [e for k, e in self._call_events().items() if k.startswith("calls:grok:n3")]
+        self.assertEqual([(e["calls"], e["ts"]) for e in rows], [(2, "2026-11-30T23:00:00Z")])
+        stored_n3 = [e for p in (self.home / "events").glob("*.jsonl") for e in map(json.loads, p.read_text().splitlines())
+                     if e.get("idempotency_key", "").startswith("calls:grok:n3")]
+        self.assertEqual(len(stored_n3), 1)
 
     def test_muse_counts_provider_and_review_rows_once_across_parent_child_and_copies(self):
         route = json.dumps({"payload_type": "runtime.session.route_facts",

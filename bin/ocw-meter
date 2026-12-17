@@ -2977,7 +2977,7 @@ def attach_model_calls(groups, call_events):
     for e in call_events:
         row = groups.get(f"{e.get('provider') or '(unknown)'}/{e.get('model') or '(unknown)'}")
         actual, calls = e.get("actual_model"), e.get("calls")
-        if row is None or not isinstance(actual, str) or not isinstance(calls, int) or isinstance(calls, bool):
+        if row is None or not isinstance(actual, str) or not isinstance(calls, int) or isinstance(calls, bool) or calls <= 0:
             continue
         by_actual = row.setdefault("calls_by_actual_model", {})
         by_actual[actual] = by_actual.get(actual, 0) + calls
@@ -7680,7 +7680,8 @@ def grok_calls_session(session_dir, usage, meta):
         return None
     paths = meta.get("workspacePaths")
     cwd = paths[0] if isinstance(paths, list) and paths and isinstance(paths[0], str) else None
-    return {"dir": session_dir, "selected": selected, "timestamp": stamp, "session_id": session_id, "cwd": cwd}
+    created_key = float(created) if isinstance(created, (int, float)) and not isinstance(created, bool) else float("inf")
+    return {"dir": session_dir, "selected": selected, "timestamp": stamp, "session_id": session_id, "cwd": cwd, "created": created_key}
 
 
 def _grok_sqlite_stamp(session_dir):
@@ -7753,33 +7754,58 @@ def grok_model_calls_candidates(sessions, cursor_files, new_cursor_files):
     """作成の古い順に渡された各セッションの回数を `usage.model_calls` の candidate にする。
     変わったセッション（`session.sqlite` / `-wal` の目印が前回と違う）だけ読み直し、前回の
     結果はカーソルに持つ。fork・resume で複製された呼び出しは hash が同じなので、作成の
-    古いセッションにだけ数える。前回書いた回数と同じなら書き直さない。"""
+    古いセッションにだけ数える。前回書いた回数と同じなら書き直さない（減った・無くなった
+    実モデルは 0 で書き直す）。ディスクから消えたセッションの hash もカーソルに残り、作成順の
+    中で数え済みとして扱う。読めなかったときは前回の hash を使い続け、目印が変わるまで
+    読み直さない。`ts` は最初に決めた値をカーソルに持ち、書き直しで動かさない。"""
+    live = {str(info["dir"] / "session.sqlite"): info for info in sessions}
+    order = [(info["created"], key, info) for key, info in live.items()]
+    for key, entry in cursor_files.items():  # 消えたセッション（行は残り、hash は数え済み）
+        if key not in live and key.endswith("/session.sqlite") and isinstance(entry, dict) and isinstance(entry.get("hashes"), dict):
+            created = entry.get("created")
+            order.append((created if isinstance(created, (int, float)) else float("inf"), key, None))
     claimed, out = set(), []
-    for info in sessions:
-        stamp = _grok_sqlite_stamp(info["dir"])
-        if stamp is None:
-            continue
-        key = str(info["dir"] / "session.sqlite")
+    for _created, key, info in sorted(order, key=lambda o: (o[0], o[1])):
         entry = cursor_files.get(key)
-        if isinstance(entry, dict) and entry.get("stamp") == stamp and isinstance(entry.get("hashes"), dict):
-            hashes = entry["hashes"]
+        entry = entry if isinstance(entry, dict) else {}
+        previous = entry.get("hashes") if isinstance(entry.get("hashes"), dict) else None
+        if info is None:
+            for ids in previous.values():
+                claimed.update(ids)
+            continue
+        stamp = _grok_sqlite_stamp(info["dir"])
+        if stamp is None:  # 読めない。前回の hash を数え済みのままにする
+            if previous:
+                for ids in previous.values():
+                    claimed.update(ids)
+            continue
+        failed = bool(entry.get("failed"))
+        if entry.get("stamp") == stamp and (previous is not None or failed):
+            hashes = previous
         else:
             hashes = read_grok_model_calls(info["dir"])
-        if hashes is None:  # 読めない。目印だけ残し、次に変わるまで読み直さない
-            new_cursor_files[key] = {"stamp": stamp, "hashes": None, "emitted": {}}
-            continue
+            failed = hashes is None
+            if failed:
+                hashes = previous
+        emitted = entry.get("emitted") if isinstance(entry.get("emitted"), dict) else {}
+        ts = entry.get("ts") if isinstance(entry.get("ts"), str) else info["timestamp"]
+        created = info["created"] if info["created"] != float("inf") else None
         counts = {}
-        for model, ids in hashes.items():
+        for model, ids in (hashes or {}).items():
             mine = [h for h in ids if h not in claimed]
             if mine:
                 counts[model] = len(mine)
-        for ids in hashes.values():
+        for ids in (hashes or {}).values():
             claimed.update(ids)
-        emitted = entry.get("emitted") if isinstance(entry, dict) and isinstance(entry.get("emitted"), dict) else {}
-        for model, count in sorted(counts.items()):
-            if emitted.get(model) != count or emitted.get("@selected") != info["selected"]:
-                out.append({**info, "actual_model": model, "calls": count})
-        new_cursor_files[key] = {"stamp": stamp, "hashes": hashes, "emitted": {**counts, "@selected": info["selected"]}}
+        changed_spec = emitted.get("@selected") != info["selected"]
+        for model in sorted(set(counts) | {m for m in emitted if not m.startswith("@")}):
+            count = counts.get(model, 0)
+            if emitted.get(model, 0) != count or (count and changed_spec):
+                out.append({**info, "timestamp": ts, "actual_model": model, "calls": count})
+        new_cursor_files[key] = {
+            "stamp": stamp, "hashes": hashes, "failed": failed, "created": created, "ts": ts,
+            "emitted": {**counts, "@selected": info["selected"]},
+        }
     return out
 
 
