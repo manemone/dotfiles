@@ -4,6 +4,9 @@
 
 決定（2026-12-13）。ADR DOC-2612040101（grok-cli-support）§3 の「`ocw-meter` は対象外」を置き換える。
 
+Grok の実モデルごとの呼び出し回数（`session.sqlite`）の取り込みは、ADR DOC-2612171833（grok-actual-model-calls）が足した。
+2.1・2.2・2.4 の Grok のトークンの取り込みは、この ADR のまま。
+
 ## 1. 背景
 
 `ocw-meter` は Claude Code と Codex の使用量だけを記録していた。Grok CLI と Muse Code も定額の枠で使っているので、
