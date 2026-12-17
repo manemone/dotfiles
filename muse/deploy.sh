@@ -121,7 +121,7 @@ case "$_result" in
   *) log_ok "Merged muse settings into $SETTINGS_DST" ;;
 esac
 
-# --- Personal instructions (ADR DOC-2612130308 §3.3) ---
+# --- Personal instructions (ADR DOC-2612171738) ---
 # Muse does not expand the `@~/.claude/CLAUDE.machine.md` import, and a
 # ~/.config/muse/AGENTS.md replaces ~/.claude/CLAUDE.md instead of adding to
 # it, so symlink a generated file that already holds both (as codex does).

@@ -754,7 +754,7 @@ GitHub token形式（`ghp_...` 等 / `github_pat_...`）に一致する値、キ
 確認済み — [ADR DOC-2609162327](../docs/adr/DOC-2609162327_claude-md-machine-local-tone.md)
 §6）、`claude/CLAUDE.md` + `CLAUDE.machine.md` を連結生成した実ファイルを別途持っており、
 これを再生成しない限り Codex には反映されない（Muse も `~/.config/muse/AGENTS.md` へ同じ仕組みで
-連結生成した実ファイルを持つ。ADR DOC-2612130308 §3.3）。`persona` はこの再生成も含めて、どのエージェントでも
+連結生成した実ファイルを持つ。ADR DOC-2612171738）。`persona` はこの再生成も含めて、どのエージェントでも
 共通で「パーソナライズを変えるときの入口」を1つにするコマンド。
 
 ```bash

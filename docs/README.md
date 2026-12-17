@@ -128,9 +128,10 @@
 | DOC-2611010251 | [transcript-retention-days.md](adr/DOC-2611010251_transcript-retention-days.md) | Claude Code の transcript の保持期間 `cleanupPeriodDays` を 90 日にした決定。ingest 前に transcript が消えた欠落の仕組み・自動の取り込みの「保険」である理由・ディスク使用量の実測と 30/90/180/365 の比較・`0` が検証エラーである出典・`settings.machine.json` での上書き |
 | DOC-2612050828 | [windows-terminal-appearance.md](adr/DOC-2612050828_windows-terminal-appearance.md) | Windows Terminal の見た目を、`settings.json` の `profiles.defaults` と配色へのマージで配る決定。symlink・JSON フラグメント・手順のみを却下した理由、フォントのユーザー単位インストール、`HOME` を差し替えた実行でスキップする理由 |
 | DOC-2612102046 | [machine-hooks-concat.md](adr/DOC-2612102046_machine-hooks-concat.md) | `settings.machine.json` の `hooks` を配布物の `hooks` にイベント名ごとに連結する決定（issue #117）。JSON として等しいエントリは重複させない・machine 設定から配布物のフックを外す手段は作らない・警告だけを出す案と無効化の一覧を用意する案の却下理由を記録 |
-| DOC-2612130308 | [grok-muse-settings.md](adr/DOC-2612130308_grok-muse-settings.md) | Grok と Muse の既定の設定とマシン固有の設定を配る決定。Grok は `managed_config.toml` を印つきの実ファイルで書き出し、Muse は `settings.json` に重ねる。確かめた事実と未確認の点、却下した案を記録 |
+| DOC-2612130308 | [grok-muse-settings.md](adr/DOC-2612130308_grok-muse-settings.md) | Grok と Muse の既定の設定とマシン固有の設定を配る決定。Grok は `managed_config.toml` を印つきの実ファイルで書き出し、Muse は `settings.json` に重ねる。確かめた事実と未確認の点、却下した案を記録（§3.3 は DOC-2612171738 で置き換え） |
 | DOC-2612130314 | [grok-muse-ingest.md](adr/DOC-2612130314_grok-muse-ingest.md) | `ocw-meter` が Grok と Muse の使用量を `ingest` で取り込み、利用枠を裏で取得する決定。読む場所と数える行、重複の避け方、枠の取得間隔、`report` / `dash` の表示を記録 |
 | DOC-2612140118 | [permission-rules-to-hooks.md](adr/DOC-2612140118_permission-rules-to-hooks.md) | 配布する `permissions.ask` / `deny` を無くし、`main`/`master` への `git push` の判定を `git-guard.sh` に（Claude は `ask`、Grok は `deny`）、秘密ファイルの保護を `secret-guard.sh`（`deny`）に移す決定。`allow` を傘のマージの手順の形に限る理由、却下案、弱くなる点。DOC-2609121719 と DOC-2610310315 の一部を置き換える |
+| DOC-2612171738 | [muse-personal-instructions.md](adr/DOC-2612171738_muse-personal-instructions.md) | Muse Code にも人格のパーソナライズを、`claude/CLAUDE.md` に `CLAUDE.machine.md` を埋め込んだ生成物（`~/.config/muse/AGENTS.md` からの symlink）で届ける決定。Muse 1.5.0 で確かめた読み込みの挙動（置き換え・`@` 非展開・追加の置き場なし）、Codex と同じ方式にした理由、却下案。DOC-2612130308 §3.3 を置き換える |
 | DOC-2612141353-a | [iphone-ssh-route.md](adr/DOC-2612141353-a_iphone-ssh-route.md) | iPhone からの承認と状況確認を Tailscale 経由の SSH と Heeler で行う決定の案（未確定） |
 
 ### planning/ — ロードマップ・計画

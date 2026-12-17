@@ -57,7 +57,7 @@ Muse Code 1.5.0 を一時ディレクトリの `HOME` と `--provider echo` で�
 - `~/.config/muse/rules/` のようなユーザー単位の追加の置き場は無い
 - `~/.claude/skills/` のスキルは Muse が自分で読む
 
-そこで `deploy.sh` は、`claude/CLAUDE.md` の `@` の行を `CLAUDE.machine.md` の中身に置き換えた生成物
+そこで（ADR DOC-2612171738）`deploy.sh` は、`claude/CLAUDE.md` の `@` の行を `CLAUDE.machine.md` の中身に置き換えた生成物
 （`${XDG_DATA_HOME:-~/.local/share}/dotfiles/muse/AGENTS.md`。世代の外の固定パス）を作り、
 `~/.config/muse/AGENTS.md` からその生成物へ symlink を張る。Codex と同じ仕組みで、生成の処理も共有する
 （[codex/README.md](../codex/README.md)）。

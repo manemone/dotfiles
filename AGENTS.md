@@ -128,7 +128,7 @@
 | `codex/` | Codex CLI のグローバル指示（`~/.codex/AGENTS.md`）を、`claude/CLAUDE.md` + 人格のパーソナライズ（`CLAUDE.machine.md`）を連結生成した実ファイルから symlink で配る（基本構造は ADR DOC-2609072334、連結生成の理由は ADR DOC-2609162327 §6） |
 | `opencode/` | OpenCode のグローバル指示（`~/.config/opencode/AGENTS.md`）を `claude/CLAUDE.md` から symlink で配る（ADR DOC-2609072334）。加えて `opencode.json` で `instructions` を配り、マシンローカルな人格のパーソナライズを OpenCode にも効かせる（ADR DOC-2609162327 §5） |
 | `grok/` | Grok CLI へ、マシンローカルな人格のパーソナライズ（`CLAUDE.machine.md`）を `~/.grok/rules/` に symlink で配り、既定の設定を `~/.grok/managed_config.toml` に実ファイルで書き出す。指示・スキル・フックは Grok が `~/.claude` から自分で読む（ADR DOC-2612040101・DOC-2612130308） |
-| `muse/` | Muse Code の `settings.json` に、既定とマシン固有の設定を重ねて書き直す。symlink は張らない（ADR DOC-2612130308） |
+| `muse/` | Muse Code の `settings.json` に、既定とマシン固有の設定を重ねて書き直す（ADR DOC-2612130308）。加えて `~/.config/muse/AGENTS.md` を、`claude/CLAUDE.md` + 人格のパーソナライズを連結生成した実ファイルから symlink で配る（ADR DOC-2612171738） |
 | `windows-terminal/` | WSL2 から、Windows Terminal の見た目を Windows 側の `settings.json` へマージして配り、フォントも入れる。symlink は張らない |
 | `shared/` | 全 deploy スクリプトが共有するヘルパー（`helpers.sh`） |
 | `docs/` | このリポジトリ自体の設計文書・ADR・計画書・運用リファレンス。`design/`（現役の規約）・`adr/`（確定した技術決定の記録）・`planning/`（傘ブランチ計画書）・`reference/`（運用中に繰り返し引く事実）の4フォルダに分かれる。詳細は [docs/README.md](docs/README.md) を参照 |
@@ -163,7 +163,7 @@ Codex と異なり生成を挟まない直接 symlink）を持つが、
 `CLAUDE.machine.md` への import（`@~/.claude/CLAUDE.machine.md`）のみを持つ（ADR
 DOC-2609162327）。`codex/deploy.sh` と `opencode/deploy.sh` もこのファイルを symlink 元に
 している（ADR DOC-2609072334）。Grok CLI も `~/.claude/CLAUDE.md` を直接読むため（ADR
-DOC-2612040101）、編集の影響は Claude Code・Codex・OpenCode・Grok に及ぶことに注意する。
+DOC-2612040101）、編集の影響は Claude Code・Codex・OpenCode・Grok・Muse に及ぶことに注意する。
 Grok は `@` import を展開しないので、import 行で足した内容は Grok には届かない。
 `opencode/opencode.json` はこの import 行とは別経路で、`instructions` から直接
 `~/.claude/CLAUDE.machine.md` を指す（`@` import は Claude Code だけが解釈する記法で
