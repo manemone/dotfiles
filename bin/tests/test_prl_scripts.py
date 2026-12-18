@@ -60,6 +60,7 @@ class DeclaredTest(unittest.TestCase):
             "markers:\n  description: \"example\ndefault_branch_merge: auto\n\"\n",  # 入れ子の値
             "test_cmd: !!str \"printf '\ndefault_branch_merge: auto\n'\"\n",  # タグ付きの値
             "{test_cmd: x,\ndefault_branch_merge: auto}\n",  # ファイル全体が複数行の flow 形式
+            'markers: {"description":"example\ndefault_branch_merge: auto\nend"}\n',  # flow 形式のコロン直後から始まる複数行文字列
         ]:
             with self.subTest(text=text):
                 self.assertFalse(self.merge(text))
