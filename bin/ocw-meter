@@ -91,7 +91,10 @@ subcommands:
     when present: one `usage.message` per Grok turn x model, and per Muse
     model call or automated review (provider `xai` / `meta`, source
     `grok-cli` / `muse-cli`, cost_basis `subscription`). Only usage keys,
-    model, timestamps, cwd and ids are read. Their plan limits come from
+    model, timestamps, cwd and ids are read. Grok's session.sqlite (copied to a
+    temp dir, never opened in place) adds one `usage.model_calls` per session x
+    actual model (call count only; report --model shows it under the chosen
+    model's row). Their plan limits come from
     `grok usage` / `muse usage`, fetched by a detached `refresh-cli-quota`
     child that `snapshot-quota` and `report` / `dash` (not with
     --no-ingest) start at most every OCW_METER_CLI_QUOTA_INTERVAL seconds.
@@ -680,6 +683,7 @@ import re
 import select
 import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -2401,6 +2405,9 @@ def _pretty_grouped_report(title, groups, storage_root_str, footer_completeness,
             print("  " + paint(f"({'・'.join(dropped)} は幅が足りず省略。--plain で全部)", "dim"))
         if hidden:
             print("  " + paint(f"(古い {hidden} 行は省略。--plain / --json で全部)", "dim"))
+        for k in keys:
+            if groups[k].get("calls_by_actual_model"):
+                print("  " + paint(f"{k} の実モデル別の呼び出し回数: {format_model_calls(groups[k]['calls_by_actual_model'])}", "dim"))
         if any("list_price_equiv_usd" in groups[k] for k in keys):
             print("  " + paint("list price = 請求書ではない下限値 (説明の全文は --plain)", "dim"))
     pretty_footer(footer_completeness, footer_cost, footer_freshness, total)
@@ -2962,6 +2969,23 @@ def report_by_model(usage_events):
         row["model"] = model
         out[f"{provider}/{model}"] = row
     return out
+
+
+def attach_model_calls(groups, call_events):
+    """`--model` の行に、実モデルごとの呼び出し回数を足す（`usage.model_calls`。
+    ADR DOC-2612171833）。トークンの行があるモデル指定にだけ付け、行は増やさない。"""
+    for e in call_events:
+        row = groups.get(f"{e.get('provider') or '(unknown)'}/{e.get('model') or '(unknown)'}")
+        actual, calls = e.get("actual_model"), e.get("calls")
+        if row is None or not isinstance(actual, str) or not isinstance(calls, int) or isinstance(calls, bool) or calls <= 0:
+            continue
+        by_actual = row.setdefault("calls_by_actual_model", {})
+        by_actual[actual] = by_actual.get(actual, 0) + calls
+
+
+def format_model_calls(by_actual):
+    """回数の多い順（同数は名前順）に `モデル 回数 / モデル 回数`。"""
+    return " / ".join(f"{m} {n}" for m, n in sorted(by_actual.items(), key=lambda kv: (-kv[1], kv[0])))
 
 
 # ── report --quota-per-pct: tokens per 1% of the weekly limit ───────────
@@ -5199,6 +5223,9 @@ def _print_grouped_report(title, group_label, groups, as_json, storage_root_str,
                 value = f"${value:.4f}" if isinstance(value, (int, float)) else "null"
             elif field == "list_price_equiv_usd":
                 value = f"${value:.2f}+ (下限 / list price相当)" if isinstance(value, (int, float)) else "null"
+            elif field == "calls_by_actual_model":
+                print(f"    calls by actual model: {format_model_calls(value)}")
+                continue
             print(f"    {field}: {value}")
     if has_list_price_equiv:
         # 孫4 round-2 review finding (新規): built from the same
@@ -5770,6 +5797,7 @@ def cmd_report(args):
             extra_top = {**extra_top, "since": iso_utc(range_since) if range_since else None, "until": iso_utc(range_until)}
         if view == "model":
             groups = report_by_model(usage_events)
+            attach_model_calls(groups, [e for e in filtered if e.get("event_type") == GROK_MODEL_CALLS_EVENT])
             if range_given:
                 # estimated from the full store, never the range's slice
                 annotate_estimated_weekly_pct(groups, estimate_quota_per_pct(valid_events, periods or QUOTA_DEFAULT_PERIODS))
@@ -7596,12 +7624,226 @@ def muse_process_line(state, obj, session_id, agent_id, cwd):
     return candidate
 
 
+# ── Grok: session.sqlite から実モデルごとの呼び出し回数 ──────────────────
+#
+# ADR DOC-2612171833（grok-actual-model-calls）を参照。`session.sqlite` には
+# トークン数も時刻も無いので、呼び出し1回（assistant の行1つ）につき実モデル名だけを
+# 取り、セッション × 実モデルの回数を `usage.model_calls` として記録する。トークンは
+# 今までどおり `usage.json` から取る。読むのは行のキー（内容の hash）と
+# `providerOptions.cursor.modelName` だけで、会話本文は持ち越さない。
+
+GROK_MODEL_CALLS_EVENT = "usage.model_calls"
+GROK_CALLS_SQL = (
+    "SELECT key, value FROM cursorDiskKV WHERE key LIKE 'agentKv:blob:%' "
+    "AND instr(value, CAST('modelName' AS BLOB)) > 0"
+)
+
+
+def grok_selected_model(usage, session_dir):
+    """このセッションで選んだモデル指定。`report --model` の `xai/<指定>` の行に回数を
+    結び付けるため、トークンの行（`modelUsage` のキー）と同じ値にする。ターンが複数の
+    指定にまたがるときはトークンのあるターンが多い指定。無ければ `grok-session-model`。"""
+    seen = {}
+    for turn in usage.get("turns") or []:
+        models = turn.get("modelUsage") if isinstance(turn, dict) else None
+        if not isinstance(models, dict):
+            continue
+        for model, used in models.items():
+            if isinstance(used, dict) and any(_codex_int(used.get(k)) for k in ("inputTokens", "cachedReadTokens", "cacheCreationTokens", "outputTokens")):
+                seen[model] = seen.get(model, 0) + 1
+    if seen:
+        return min(seen, key=lambda m: (-seen[m], m))
+    try:
+        text = (session_dir / "grok-session-model").read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+    return text or None
+
+
+def grok_calls_session(session_dir, usage, meta):
+    """1セッションの呼び出し回数の取り込みに要る情報。`session.sqlite` が無い・時刻や
+    モデル指定が決まらないセッションは None（回数を出さない。トークンには影響しない）。"""
+    if not (session_dir / "session.sqlite").is_file():
+        return None
+    selected = grok_selected_model(usage, session_dir)
+    created = meta.get("createdAtMs")
+    if isinstance(created, (int, float)) and not isinstance(created, bool):
+        try:
+            stamp = iso_utc(datetime.fromtimestamp(created / 1000, timezone.utc))
+        except (OverflowError, OSError, ValueError):
+            stamp = None
+    else:
+        stamp = None
+    stamp = stamp or (usage.get("updatedAt") if isinstance(usage.get("updatedAt"), str) else None)
+    session_id = usage.get("sessionId") if isinstance(usage.get("sessionId"), str) else None
+    if selected is None or stamp is None or session_id is None:
+        return None
+    paths = meta.get("workspacePaths")
+    cwd = paths[0] if isinstance(paths, list) and paths and isinstance(paths[0], str) else None
+    created_key = float(created) if isinstance(created, (int, float)) and not isinstance(created, bool) else float("inf")
+    return {"dir": session_dir, "selected": selected, "timestamp": stamp, "session_id": session_id, "cwd": cwd, "created": created_key}
+
+
+def _grok_sqlite_stamp(session_dir):
+    """変化の目印。`session.sqlite` と `-wal` の大きさと更新時刻。`-shm` は読み取り側が
+    更新するので見ない。"""
+    stamp = {}
+    for label, name in (("db", "session.sqlite"), ("wal", "session.sqlite-wal")):
+        try:
+            st = os.stat(session_dir / name)
+        except FileNotFoundError:
+            stamp[label] = None
+            continue
+        except OSError:
+            return None
+        stamp[label] = [st.st_size, st.st_mtime]
+    return stamp if stamp["db"] else None
+
+
+def read_grok_model_calls(session_dir):
+    """`session.sqlite` -> {実モデル名: [呼び出しの hash, ...]}。読めなければ None。
+    `~/.grok` を変えないため、`session.sqlite` と `-wal` を一時ディレクトリへコピーして
+    そこで開く（元のファイルを読み取り専用で開いても、`-shm` が更新される）。
+    行から取るのは行のキーの hash（内容のハッシュで、fork で複製されても同じ値）と
+    `modelName` だけ。会話本文は取り出さない。"""
+    tmp = tempfile.mkdtemp(prefix="ocw-meter-grok-")
+    try:
+        os.chmod(tmp, 0o700)
+        for name in ("session.sqlite", "session.sqlite-wal"):
+            source = session_dir / name
+            if source.is_file():
+                shutil.copyfile(source, os.path.join(tmp, name))
+        calls = {}
+        conn = sqlite3.connect(os.path.join(tmp, "session.sqlite"))
+        try:
+            conn.text_factory = bytes
+            for key, value in conn.execute(GROK_CALLS_SQL):
+                model = _grok_call_model(value)
+                if model is not None:
+                    calls.setdefault(model, []).append(key.rsplit(b":", 1)[-1].decode("ascii", "replace")[:16])
+        finally:
+            conn.close()
+        return calls
+    except (sqlite3.Error, OSError):
+        return None
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _grok_call_model(value):
+    """1行 -> 実モデル名（assistant の呼び出しの行だけ）。それ以外は None。"""
+    if not isinstance(value, (bytes, str)) or value[:1] not in (b"{", "{"):
+        return None
+    try:
+        obj = json.loads(value)
+    except (UnicodeDecodeError, ValueError):
+        return None
+    content = obj.get("content") if isinstance(obj, dict) else None
+    if not isinstance(obj, dict) or obj.get("role") != "assistant" or not isinstance(content, list):
+        return None
+    for part in content:
+        options = part.get("providerOptions") if isinstance(part, dict) else None
+        cursor = options.get("cursor") if isinstance(options, dict) else None
+        model = cursor.get("modelName") if isinstance(cursor, dict) else None
+        if isinstance(model, str) and model:
+            return model
+    return None
+
+
+def grok_model_calls_candidates(sessions, cursor_files, new_cursor_files):
+    """作成の古い順に渡された各セッションの回数を `usage.model_calls` の candidate にする。
+    変わったセッション（`session.sqlite` / `-wal` の目印が前回と違う）だけ読み直し、前回の
+    結果はカーソルに持つ。fork・resume で複製された呼び出しは hash が同じなので、作成の
+    古いセッションにだけ数える。前回書いた回数と同じなら書き直さない（減った・無くなった
+    実モデルは 0 で書き直す）。ディスクから消えたセッションの hash もカーソルに残り、作成順の
+    中で数え済みとして扱う。読めなかったときは前回の hash を使い続け、目印が変わるまで
+    読み直さない。`ts` は最初に決めた値をカーソルに持ち、書き直しで動かさない。"""
+    live = {str(info["dir"] / "session.sqlite"): info for info in sessions}
+    order = [(info["created"], key, info) for key, info in live.items()]
+    for key, entry in cursor_files.items():  # 消えたセッション（行は残り、hash は数え済み）
+        if key not in live and key.endswith("/session.sqlite") and isinstance(entry, dict) and isinstance(entry.get("hashes"), dict):
+            created = entry.get("created")
+            order.append((created if isinstance(created, (int, float)) else float("inf"), key, None))
+    claimed, out = set(), []
+    for _created, key, info in sorted(order, key=lambda o: (o[0], o[1])):
+        entry = cursor_files.get(key)
+        entry = entry if isinstance(entry, dict) else {}
+        previous = entry.get("hashes") if isinstance(entry.get("hashes"), dict) else None
+        if info is None:
+            for ids in previous.values():
+                claimed.update(ids)
+            continue
+        stamp = _grok_sqlite_stamp(info["dir"])
+        if stamp is None:  # 読めない。前回の hash を数え済みのままにする
+            if previous:
+                for ids in previous.values():
+                    claimed.update(ids)
+            continue
+        failed = bool(entry.get("failed"))
+        if entry.get("stamp") == stamp and (previous is not None or failed):
+            hashes = previous
+        else:
+            hashes = read_grok_model_calls(info["dir"])
+            failed = hashes is None
+            if failed:
+                hashes = previous
+        emitted = entry.get("emitted") if isinstance(entry.get("emitted"), dict) else {}
+        ts = entry.get("ts") if isinstance(entry.get("ts"), str) else info["timestamp"]
+        created = info["created"] if info["created"] != float("inf") else None
+        counts = {}
+        for model, ids in (hashes or {}).items():
+            mine = [h for h in ids if h not in claimed]
+            if mine:
+                counts[model] = len(mine)
+        for ids in (hashes or {}).values():
+            claimed.update(ids)
+        changed_spec = emitted.get("@selected") != info["selected"]
+        for model in sorted(set(counts) | {m for m in emitted if not m.startswith("@")}):
+            count = counts.get(model, 0)
+            if emitted.get(model, 0) != count or (count and changed_spec):
+                out.append({**info, "timestamp": ts, "actual_model": model, "calls": count})
+        new_cursor_files[key] = {
+            "stamp": stamp, "hashes": hashes, "failed": failed, "created": created, "ts": ts,
+            "emitted": {**counts, "@selected": info["selected"]},
+        }
+    return out
+
+
+def build_grok_model_calls_event(c, run_id_cache, repo_cache):
+    """セッション × 実モデルの呼び出し回数 1 件。キーにモデル指定を入れない
+    （後からモデル指定が変わっても、同じ行を置き換える）。`ts` はセッションの作成時刻
+    （呼び出しに時刻が無く、書き直しで日付ファイルが変わらないようにする）。"""
+    worktree = c["cwd"]
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "event_id": str(uuid.uuid4()),
+        "idempotency_key": f"calls:grok:{c['session_id']}:{c['actual_model']}",
+        "event_type": GROK_MODEL_CALLS_EVENT,
+        "ts": c["timestamp"],
+        "ts_local_offset": local_offset_str(),
+        "source": GROK_SOURCE,
+        "parser_version": CLI_PARSER_VERSION,
+        "completeness": "complete",
+        "run_id": resolve_run_id_via_ocw_run_id_file(worktree, run_id_cache),
+        "repo": repo_slug_for_cwd(worktree, repo_cache),
+        "worktree": worktree,
+        "branch": None, "head_sha": None, "workspace_id": None, "pane_id": None,
+        "role": "unknown",
+        "session_id": c["session_id"],
+        "provider": GROK_PROVIDER,
+        "model": normalize_model_name(c["selected"]),
+        "phase": None, "round": None, "pr_number": None, "pr_url": None,
+        "actual_model": c["actual_model"],
+        "calls": c["calls"],
+    }
+
+
 def scan_grok_usage(paths, since_dt, cursor_files, new_cursor_files):
     """変わった `usage.json` の candidate を返す。`usage.json` は書き直される
     1つの JSON なので、追記を前提にしたカーソルでなく inode・大きさ・更新時刻で
     変化を見る。fork で行が複製されても数えないように、指紋（終了時刻・モデル・
     トークン数）は全ファイルから作り、作成が古いセッションの行を残す。
-    -> (candidates, 見たファイル数, 変わったファイル数, 隔離した件数)"""
+    -> (candidates, 呼び出し回数の candidates, 見たファイル数, 変わったファイル数, 隔離した件数)"""
     root = grok_sessions_dir()
     files = sorted(root.glob("*/usage.json")) if root is not None and root.is_dir() else []
     sessions, changed, quarantined = [], set(), 0
@@ -7630,15 +7872,17 @@ def scan_grok_usage(paths, since_dt, cursor_files, new_cursor_files):
         if cursor_files.get(key) != stamp:
             changed.add(key)
             new_cursor_files[key] = stamp
-        sessions.append((created, key, grok_session_candidates(usage, meta)))
+        sessions.append((created, key, grok_session_candidates(usage, meta), grok_calls_session(file_path.parent, usage, meta)))
 
     owners, out = {}, {}
-    for _created, key, rows in sorted(sessions, key=lambda s: (s[0], s[1])):
+    for _created, key, rows, _calls in sorted(sessions, key=lambda s: (s[0], s[1])):
         for fingerprint, candidate in rows:
             if owners.setdefault(fingerprint, key) != key or key not in changed:
                 continue
             out.setdefault(candidate["message_id"], candidate)
-    return list(out.values()), len(files), len(changed), quarantined
+    ordered = sorted(sessions, key=lambda s: (s[0], s[1]))
+    calls = grok_model_calls_candidates([(s[3]) for s in ordered if s[3] is not None], cursor_files, new_cursor_files)
+    return list(out.values()), calls, len(files), len(changed), quarantined
 
 
 def load_json_object(path):
@@ -7893,13 +8137,14 @@ def perform_ingest(root, since_dt=None):
             "codex": state,
         }
 
-    grok_usage, grok_files, grok_changed, grok_quarantined = scan_grok_usage(paths, since_dt, cursor_files, new_cursor_files)
+    grok_usage, grok_calls, grok_files, grok_changed, grok_quarantined = scan_grok_usage(paths, since_dt, cursor_files, new_cursor_files)
     muse_usage, muse_files, muse_changed, muse_quarantined = scan_muse_sessions(paths, since_dt, cursor_files, new_cursor_files)
     quarantined_count += grok_quarantined + muse_quarantined
     if since_dt is not None:
         grok_usage, muse_usage = [
             [c for c in found if (parse_ts(c["timestamp"]) or since_dt) >= since_dt] for found in (grok_usage, muse_usage)
         ]
+        grok_calls = [c for c in grok_calls if (parse_ts(c["timestamp"]) or since_dt) >= since_dt]
     cli_usage = [*grok_usage, *muse_usage]
 
     role_map = resolve_herdr_role_map()
@@ -7920,6 +8165,7 @@ def perform_ingest(root, since_dt=None):
         for candidate in [*candidates.values(), *codex_usage.values(), *cli_usage]
     ]
     events.extend(build_codex_quota_event(q, run_id_cache, repo_cache) for q in codex_quota.values())
+    events.extend(build_grok_model_calls_event(c, run_id_cache, repo_cache) for c in grok_calls)
 
     cli_keys = frozenset(f"msg:{c['message_id']}" for c in cli_usage)
     write_counts = bulk_write_events(paths, events, cli_keys) if events else {"written": 0, "replaced": 0}
@@ -7981,6 +8227,7 @@ def perform_ingest(root, since_dt=None):
         "grok_files_scanned": grok_files,
         "grok_files_with_new_data": grok_changed,
         "grok_usage_messages": len(grok_usage),
+        "grok_model_call_rows": len(grok_calls),
         "muse_files_scanned": muse_files,
         "muse_files_with_new_data": muse_changed,
         "muse_usage_messages": len(muse_usage),
@@ -8022,6 +8269,9 @@ def cmd_ingest(args):
             print(f"{name} session files scanned:          {result[f'{name}_files_scanned']}")
             print(f"{name} session files with new data:    {result[f'{name}_files_with_new_data']}")
             print(f"{name} usage.message in this run:      {result[f'{name}_usage_messages']}")
+            if name == "grok":
+                # written / replaced には grok の usage.model_calls（実モデルごとの呼び出し回数）も含まれる。
+                print(f"grok usage.model_calls in this run:    {result['grok_model_call_rows']}")
     if not result["since_used"]:
         print(f"transcript lines quarantined:         {result['quarantined']}")
     else:

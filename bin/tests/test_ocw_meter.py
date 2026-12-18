@@ -51,6 +51,7 @@ import pathlib
 import pty
 import re
 import shutil
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -6560,6 +6561,113 @@ class GrokMuseIngestTests(OcwMeterTestCase):
         quarantine = self.home / "quarantine" / "ingest-transcript.jsonl"
         self.assertEqual(len(quarantine.read_text().splitlines()), 1)
         self.assertNotIn("SECRET", "".join(p.read_text() for p in (self.home / "events").glob("*.jsonl")))
+
+    @staticmethod
+    def _sqlite_call(key, model, body="SECRET-BODY"):
+        value = {"role": "assistant", "content": [
+            {"type": "text", "text": body, "providerOptions": {"cursor": {"modelName": model}}}]}
+        return (f"agentKv:blob:{key}", json.dumps(value).encode())
+
+    def _grok_sqlite(self, name, calls, extra=()):
+        """`session.sqlite` の形だけを写した合成値。会話本文の代わりに目印の文字列を入れる。"""
+        conn = sqlite3.connect(self.grok / name / "session.sqlite")
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("CREATE TABLE IF NOT EXISTS cursorDiskKV (key TEXT UNIQUE, value BLOB)")
+        conn.execute("DELETE FROM cursorDiskKV")
+        rows = [self._sqlite_call(k, m) for k, m in calls] + [
+            ("agentKv:blob:user1", json.dumps({"role": "user", "content": "SECRET-BODY"}).encode()),
+            ("agentKv:blob:tool1", json.dumps({"role": "tool", "content": [{"providerOptions": {"cursor": {"modelName": "tool-model"}}}]}).encode()),
+            ("agentKv:blob:bin1", b"\x0a\x20modelName SECRET-BODY"),
+            *extra,
+        ]
+        conn.executemany("INSERT INTO cursorDiskKV VALUES (?, ?)", rows)
+        conn.commit()
+        conn.close()
+
+    def _call_events(self):
+        return {e["idempotency_key"]: e for e in read_events(self.home) if e.get("event_type") == "usage.model_calls"}
+
+    def test_grok_records_calls_by_actual_model_without_touching_tokens_or_the_source(self):
+        turns = [self._turn("t1", "2026-12-13T00:00:01Z", {"default": (100, 60, 5, 20)})]
+        self._grok_session("orig", 1000, turns)
+        self._grok_sqlite("orig", [("a1", "model-a"), ("a2", "model-a"), ("b1", "model-b")])
+        # fork: 同じ呼び出し（同じ hash）が複製され、新しい呼び出しが1つ足される
+        self._grok_session("fork", 2000, turns)
+        self._grok_sqlite("fork", [("a1", "model-a"), ("a2", "model-a"), ("b1", "model-b"), ("a3", "model-a")])
+        # 読めない session.sqlite と、無い session.sqlite は、回数を出さずトークンだけ取る
+        self._grok_session("broken", 3000, [self._turn("t9", "2026-12-13T00:00:09Z", {"default": (1, 0, 0, 1)})])
+        (self.grok / "broken" / "session.sqlite").write_bytes(b"not a database SECRET-BODY")
+        self._grok_session("nodb", 4000, [self._turn("t8", "2026-12-13T00:00:08Z", {"default": (1, 0, 0, 1)})])
+        before = {p.name: (p.stat().st_size, p.stat().st_mtime_ns) for p in (self.grok / "orig").iterdir()}
+        tokens = self._ingest()
+        self.assertEqual(sorted(tokens), ["grok:t1:default", "grok:t8:default", "grok:t9:default"])
+        self.assertEqual({p.name: (p.stat().st_size, p.stat().st_mtime_ns) for p in (self.grok / "orig").iterdir()}, before)
+        calls = self._call_events()
+        self.assertEqual({k: (e["session_id"], e["model"], e["actual_model"], e["calls"]) for k, e in calls.items()}, {
+            "calls:grok:orig:model-a": ("orig", "default", "model-a", 2),
+            "calls:grok:orig:model-b": ("orig", "default", "model-b", 1),
+            "calls:grok:fork:model-a": ("fork", "default", "model-a", 1),
+        })
+        first = calls["calls:grok:orig:model-a"]
+        self.assertEqual((first["provider"], first["source"], first["ts"]), ("xai", "grok-cli", "1970-01-01T00:00:01.000Z"))
+        # 読み直しても増えず、書き直しもしない。呼び出しが増えたセッションの行だけ置き換わる
+        self._ingest()
+        self.assertEqual(self._call_events(), calls)
+        self._grok_sqlite("orig", [("a1", "model-a"), ("a2", "model-a"), ("b1", "model-b"), ("a4", "model-a")])
+        self._ingest()
+        again = self._call_events()
+        self.assertEqual(sorted(again), sorted(calls))
+        self.assertEqual(again["calls:grok:orig:model-a"]["calls"], 3)
+        self.assertEqual(again["calls:grok:orig:model-b"]["event_id"], calls["calls:grok:orig:model-b"]["event_id"])
+        # トークンの合計は変わらない。会話本文は記録にも隔離にも残らない
+        stored = [e for e in read_events(self.home) if e.get("event_type") == "usage.message"]
+        self.assertEqual((len(stored), sum(e["output_tokens"] for e in stored)), (3, 22))
+        stored_text = "".join(p.read_text() for p in self.home.rglob("*") if p.is_file() and p.suffix in (".jsonl", ".json"))
+        self.assertNotIn("SECRET", stored_text)
+        self.assertNotIn("tool-model", stored_text)
+        # report --model は、選んだモデル指定の行の下に内訳を1行出す
+        report = run_report(self.home, self.no_claude, ["--model", "--plain"], extra_env={
+            "OCW_METER_GROK_SESSIONS_DIR": str(self.grok), "OCW_METER_MUSE_SESSIONS_DIR": str(self.muse)})
+        self.assertEqual(report.returncode, 0, report.stderr)
+        self.assertRegex(report.stdout, r"xai/default:\n(    .*\n)*    calls by actual model: model-a 4 / model-b 1\n")
+        # 親が消える・読めない・作成時刻が無い、のどれでも、同じ呼び出しを二重に数えない
+        def per_session(prefix):
+            return {k.split(":")[2] + ":" + k.split(":")[3]: e["calls"] for k, e in self._call_events().items()
+                    if k.startswith(f"calls:grok:{prefix}")}
+        one = [self._turn("t5", "2026-12-13T00:00:05Z", {"default": (1, 0, 0, 1)})]
+        self._grok_session("p1", 5000, one)
+        self._grok_sqlite("p1", [("x1", "model-a"), ("x2", "model-a")])
+        self._grok_session("c1", 6000, [self._turn("t6", "2026-12-13T00:00:06Z", {"default": (1, 0, 0, 1)})])
+        self._grok_sqlite("c1", [("x1", "model-a"), ("x2", "model-a"), ("x3", "model-a")])
+        self._ingest()
+        self.assertEqual(per_session("p1") | per_session("c1"), {"p1:model-a": 2, "c1:model-a": 1})
+        shutil.rmtree(self.grok / "p1")  # 親のディレクトリが消えても、子は親の分を数え直さない
+        self._ingest()
+        self.assertEqual(per_session("p1") | per_session("c1"), {"p1:model-a": 2, "c1:model-a": 1})
+        self._grok_session("p2", 7000, [self._turn("t7", "2026-12-13T00:00:07Z", {"default": (1, 0, 0, 1)})])
+        (self.grok / "p2" / "session.sqlite").write_bytes(b"not a database")  # 親が一度読めない
+        self._grok_session("c2", 8000, [self._turn("t8b", "2026-12-13T00:00:08Z", {"default": (1, 0, 0, 1)})])
+        self._grok_sqlite("c2", [("y1", "model-a"), ("y2", "model-b")])
+        self._ingest()
+        self.assertEqual(per_session("c2"), {"c2:model-a": 1, "c2:model-b": 1})  # 親が読めるまでの仮の値
+        (self.grok / "p2" / "session.sqlite").unlink()
+        self._grok_sqlite("p2", [("y1", "model-a"), ("y2", "model-b")])
+        self._ingest()
+        self.assertEqual(per_session("p2") | per_session("c2"),
+                         {"p2:model-a": 1, "p2:model-b": 1, "c2:model-a": 0, "c2:model-b": 0})
+        # createdAtMs が無いセッションは、取り込み直しでターンが増えても同じ行を置き換える
+        self._grok_session("n3", 9000, one)
+        (self.grok / "n3" / "meta.json").write_text("{}")
+        for updated, calls in (("2026-11-30T23:00:00Z", [("z1", "model-a")]),
+                               ("2026-12-01T01:00:00Z", [("z1", "model-a"), ("z2", "model-a")])):
+            (self.grok / "n3" / "usage.json").write_text(json.dumps({"sessionId": "n3", "updatedAt": updated, "turns": one}))
+            self._grok_sqlite("n3", calls)
+            self._ingest()
+        rows = [e for k, e in self._call_events().items() if k.startswith("calls:grok:n3")]
+        self.assertEqual([(e["calls"], e["ts"]) for e in rows], [(2, "2026-11-30T23:00:00Z")])
+        stored_n3 = [e for p in (self.home / "events").glob("*.jsonl") for e in map(json.loads, p.read_text().splitlines())
+                     if e.get("idempotency_key", "").startswith("calls:grok:n3")]
+        self.assertEqual(len(stored_n3), 1)
 
     def test_muse_counts_provider_and_review_rows_once_across_parent_child_and_copies(self):
         route = json.dumps({"payload_type": "runtime.session.route_facts",

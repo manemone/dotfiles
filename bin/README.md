@@ -257,6 +257,9 @@ ocw-meter bind-pr --run <run_id> --pr <n> [--url <url>]
 # Grok（~/.grok/agent-host/sessions の usage.json）と Muse（~/.local/share/muse/sessions の session.jsonl）も同じ実行で
 # 走査し、usage.message（provider=xai / meta・source=grok-cli / muse-cli・cost_basis=subscription）を書く。
 # 置き場は OCW_METER_GROK_SESSIONS_DIR / OCW_METER_MUSE_SESSIONS_DIR で上書き。無ければ何もしない。
+# Grok は <ID>/session.sqlite（元のファイルは開かず、一時ディレクトリへコピーして読む）から、実際に呼ばれたモデルごとの
+# 呼び出し回数も usage.model_calls に書き、report --model の選んだモデル指定の行の下に1行出す（トークンは usage.json のまま。
+# ADR DOC-2612171833）。
 # 利用枠は `grok usage` / `muse usage` を切り離した子プロセス（refresh-cli-quota）が取り、quota.sample に書く。
 # 起動するのは snapshot-quota と report / dash（--no-ingest を除く）で、間隔は OCW_METER_CLI_QUOTA_INTERVAL（既定 1800 秒）、
 # 止めるのは OCW_METER_CLI_QUOTA=0、呼ぶコマンドは OCW_METER_GROK_BIN / OCW_METER_MUSE_BIN で変えられる。
