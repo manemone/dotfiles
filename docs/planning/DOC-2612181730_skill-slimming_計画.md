@@ -23,7 +23,7 @@
 
 | 孫 | ブランチ | 内容 | 状況 |
 |---|---|---|---|
-| 1 | `ss-01-uo-scripts` | umbrella-orchestrator のコードを実行ファイルへ。置き場所の ADR | ⬜ 待機中 |
+| 1 | `ss-01-uo-scripts` | umbrella-orchestrator のコードを実行ファイルへ。置き場所の ADR | 🔄 実装中 |
 | 2 | `ss-02-uo-references` | umbrella-orchestrator を芯と `references/` に分ける | ⬜ 待機中 |
 | 3 | `ss-03-prl-scripts` | pr-review-loop のコードを実行ファイルへ | ⬜ 待機中 |
 | 4 | `ss-04-prl-references` | pr-review-loop を芯と `references/` に分ける | ⬜ 待機中 |
@@ -44,7 +44,7 @@
 
 接頭辞は `ocw label-prefix`（dotfiles では `dotfiles`）。
 
-- 傘: `dotfiles :: スキル軽量化`
+- 傘: `dotfiles :: 傘スキルの軽量化`（相談の会話が作成時に付けたもの。孫のラベルは短い `スキル軽量化` を使う）
 - 孫1: `dotfiles :: スキル軽量化 孫1 傘スキルのコードを実行ファイルへ`
 - 孫2: `dotfiles :: スキル軽量化 孫2 傘スキルを芯と参照に分割`
 - 孫3: `dotfiles :: スキル軽量化 孫3 レビュースキルのコードを実行ファイルへ`
@@ -181,6 +181,7 @@ figma-design-workflow 19KB（`references/` 済み）。
 - 2026-12-18: 計画書を起草。司令官がブリーフに加えて決めたのは、pr-review-loop を2本（実行ファイル化・本文の分割）に分けて孫を5本にしたこと、
   実行ファイルの置き場所の既定（設計1）、芯に残すものと references へ出すものの線引き、参照元の書き換えを孫5 に集めたこと、
   コードブロックの量を測り直して本命を孫2・孫4 としたこと（背景4）
+- 2026-12-18: 孫1 を spawn
 
 ## 最終 PR で人間に確認すること
 
