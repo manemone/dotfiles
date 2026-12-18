@@ -42,6 +42,26 @@ Herdr があると自動化度が上がるが、必須ではない。
 
 **司令官が見るのは「PR が承認されているか」「マージされたか」だけ。** 中身には関与しない。
 
+### 付属の実行ファイル（`scripts/`）
+
+毎回同じ形で叩く・読むものは、本文にコードを写さず、このスキルの `scripts/` の実行ファイルにしてある
+（Python 3 標準ライブラリのみ。`gh` と `herdr` に依存する。置き場所と呼び方の決まりは
+ADR DOC-2612181735_skill-scripts-placement）。**スキルのディレクトリ**（このファイルがあるディレクトリ。
+スキルを読み込んだときに AI のエージェントが示す。示されなければ `~/.claude/skills/umbrella-orchestrator`、
+Codex は `${CODEX_HOME:-~/.codex}/skills/umbrella-orchestrator`、OpenCode は
+`${XDG_CONFIG_HOME:-~/.config}/opencode/skills/umbrella-orchestrator`）を `<スキルのディレクトリ>` と書く。
+呼び方は `python3 <スキルのディレクトリ>/scripts/<名前>.py …`。どれも `--help` で使い方が出る。
+
+| 実行ファイル | 何を渡し・何が返るか | 使う節 |
+|---|---|---|
+| `review_verdict.py <PR> [-R <owner/name>]` | PR 番号 → JSON。`last_verdict`（承認 / 変更要求 / null）・`target_head`・`latest_sha`・`approved_for_latest`・読めなかった本文 | §2.4 |
+| `ci_state.py <PR> [-R <owner/name>]` | PR 番号 → JSON。`state` が `red` / `draft` / `running` / `green` / `all-skipping` / `no-checks` / `unknown` | §2.4「CI の確認」 |
+| `verify_cmds.py [<ルート>]` | 検証に使う lint / test のコマンドを `種類<TAB>コマンド` の行で返す（実行はしない。0行ならスキップ） | §3.3 手順2 |
+| `rm_force_check.py <孫ブランチ> [-R <owner/name>]` | `ocw rm -f` を承認なしで打ってよいかの3条件 → JSON（`ok` と `reasons`） | §3.3 手順5 |
+| `context_size.py` | 自分の文脈のトークン数を1つの整数で返す（測れなければ何も出さず終了コード1） | §3.7 |
+| `agent_name.py <pane-id> <役割>` | `SendMessage` の宛先名の候補（出なければフォールバック） | §5 手順2 |
+| `my_workspace.py` | 自分のワークスペース ID（1行1件。出なければ終了コード1） | §5「自分のworkspaceの見つけ方」 |
+
 ## 2. 計画書のフォーマット
 
 司令官が読める計画書は以下を必須とする:
@@ -231,21 +251,22 @@ GitHub が `APPROVE` / `REQUEST_CHANGES` を受け付けないため、レビュ
    `前回レビュー:` の行は `承認` や `レビュー指摘` の字を含みうるので、**この行を飛ばして**
    最初の行を見出しとして読む
 
-```python
-plain = re.sub(r'[*`]', '', body)
-lines = plain.strip().splitlines()
-heads = [l for l in lines if l.strip() and not l.strip().startswith('前回レビュー')]  # 前回レビュー行を飛ばす
-m = re.search(r'判定\s*[:：]\s*(\S+)', plain)
-if m:                                   # 通常形: 本文に 判定: がある
-    verdict = '承認' if m.group(1).startswith('承認') else '変更要求'
-elif heads and re.search(r'✅|🔍|承認|レビュー指摘', heads[0]):  # 見出しだけの形
-    head = heads[0]
-    verdict = '変更要求' if ('🔍' in head or 'レビュー指摘' in head) else '承認'
-else:                                   # どちらの形でも読めない
-    verdict = None
-m = re.search(r'HEAD\s*[:：]\s*([0-9a-f]{7,40})', plain)
-ok = m and (latest_sha.startswith(m.group(1)) or m.group(1).startswith(latest_sha))
+読み方は実行ファイルにしてある。PR 番号を渡して叩く（`-R` は他リポの PR のとき）:
+
+```bash
+python3 <スキルのディレクトリ>/scripts/review_verdict.py <PR番号> [-R <owner/name>]
 ```
+
+返りの `last_verdict` が「判定を含む**最後の**レビュー」の判定（`承認` / `変更要求`。判定を含むレビューが無ければ null）、
+`target_head` がその対象HEAD、`latest_sha` が PR の最新コミット、`approved_for_latest` が
+「最後の判定が承認で、対象HEAD が最新と前方一致する」。マージ可否の残りの条件（下）は司令官が確認する。
+`unreadable_after_last_verdict` は、最後の判定より後にある「本文はあるのに読めなかった」レビュー（本文末尾付き）で、
+空でなければ下の「どちらの形でも読めなかったら」に従う。照合の中身は次のとおり（実行ファイルが同じことをする）:
+
+- 装飾記号 `*` と `` ` `` を除いた本文で、`判定: 承認` / `判定: <それ以外>` を探す。無ければ、`前回レビュー:` の行を飛ばした最初の行を見出しとして、
+  `🔍` / `レビュー指摘` を先に見て変更要求、そうでなく `✅` / `承認` があれば承認
+- 対象HEAD は `HEAD: <7〜40桁の小文字16進>` で、PR の最新コミットと前方一致で比べる
+- 本文なし（`body` が空）は判定なし（`IndexError` で全件走査が止まらないよう、空のときは見出しを引かない）
 
 `body` が空文字列（本文なしのインラインコメント）の場合、`heads` は空リストになる。
 `heads[0]` にそのまま添字アクセスすると `IndexError` になる（本文なしは
@@ -296,6 +317,17 @@ ok = m and (latest_sha.startswith(m.group(1)) or m.group(1).startswith(latest_sh
 
 承認済み・対象HEAD 一致・その他の条件が揃ったら、マージの前に PR の CI を確認する。**承認は CI の green の
 代わりではない**（レビュワーが CI を見ずに承認していることがある）。
+
+```bash
+python3 <スキルのディレクトリ>/scripts/ci_state.py <PR番号> [-R <owner/name>]
+```
+
+返りの `state` は `red` / `draft` / `running` / `green` / `all-skipping` / `no-checks` / `unknown`（下の読み方どおり。
+`all-skipping` と `draft` と `unknown` は green と読まない）。`failing` に赤のチェック名とリンクが入る。
+Ready の時刻や head のワークフローを取得できなかったときは、`green` と読まず終了コード 2 と標準エラー出力で止まる
+（取得失敗を「最初から Ready」と読むと、古い結果でマージしてしまう）。`ready_for_review` が1つも無いリポは待たない
+（`ready_trigger` が `false`）。ワークフローを読めない・外部の CI のときは待つ側（`running`）に倒す。
+実行ファイルは内部で次の2つを順に叩く（必須チェックがあれば1つ目、`no required checks` なら2つ目）:
 
 ```bash
 gh pr checks <PR番号> [-R <owner/name>] --required --json name,bucket,link   # 必須チェックがあるとき
@@ -725,15 +757,15 @@ gh pr view <PR番号> -R <owner/name> --json baseRefName,reviews,commits
    - `git merge --ff-only origin/<傘ブランチ>`（`git pull` は使わない。失敗したら
      傘ブランチのローカルに未pushのコミットがあり fast-forward できない。`reset --hard`
      等で憶測により解決せず、検証を中断して人間に報告する）
-   - プロジェクトの言語を自動検出し、該当する lint / test を実行（pr-review-loop Phase 0.5 と同じ方式）:
-     - `Gemfile` があれば `bundle exec rubocop` + `bundle exec rspec`
-     - `pyproject.toml` / `setup.py` / `setup.cfg` があれば `ruff check` + `python -m pytest`
-     - `package.json` があれば `npx eslint .` + `npx jest`
-     - `go.mod` があれば `go vet ./...` + `go test ./...`
-     - `Cargo.toml` があれば `cargo clippy --all-targets` + `cargo test`
-     - `.claude/pr-review.yml` の `lint_cmd` / `test_cmd` があればそれを最優先
-     - 検出できなければ検証をスキップ（失敗扱いにしない）
-   - `bin/doc-id verify`（存在すれば）
+   - lint / test のコマンドは実行ファイルが決める（pr-review-loop Phase 0.5 と同じ方式）。`lint<TAB>` / `test<TAB>` / `doc-id<TAB>` で始まる行ごとに、タブの後ろから次の種類の行の直前まで（複数行の値は改行を含む）をそのまま順に実行する:
+     ```bash
+     python3 <スキルのディレクトリ>/scripts/verify_cmds.py
+     ```
+     `.claude/pr-review.yml` の `lint_cmd` / `test_cmd` があればそれを最優先（`null` ならその種類はスキップ）。
+     無ければ言語を自動検出する（最初に当たったものだけ）: `Gemfile` → `bundle exec rubocop` + `bundle exec rspec`、
+     `pyproject.toml` / `setup.py` / `setup.cfg` → `ruff check` + `python -m pytest`、`package.json` → `npx eslint .` + `npx jest`、
+     `go.mod` → `go vet ./...` + `go test ./...`、`Cargo.toml` → `cargo clippy --all-targets` + `cargo test`。
+     検出できなければ検証をスキップ（失敗扱いにしない）。`bin/doc-id` があれば `bin/doc-id verify` の行も出る
 
 3. **計画書を更新**
    - 検証通過した孫を `🔄 実装中` / `⏳ CI待ち (PR #XX)` → `✅ PR #XX マージ済` に
@@ -849,6 +881,9 @@ gh pr view <PR番号> -R <owner/name> --json baseRefName,reviews,commits
        3. 孫のワークツリー（`git worktree list --porcelain` で引く）で
           `git status --porcelain` が空（未コミットの変更が無い）
 
+       3条件は実行ファイルで確かめられる（`ok` が true のときだけ `ocw rm -f` を打つ。false なら `reasons` を添えて人間に聞く）:
+       `python3 <スキルのディレクトリ>/scripts/rm_force_check.py <孫ブランチ> [-R <owner/name>]`
+
        auto mode の分類器などに `-f` を止められたら、回避せず `PushNotification` で
        人間に知らせて次へ進む（同じ孫で毎巡回は通知しない）
      - **`cannot determine an integration ref ...: set ocw.mergedInto or
@@ -914,7 +949,7 @@ gh pr view <PR番号> -R <owner/name> --json baseRefName,reviews,commits
    ```bash
    echo "MY_WORKSPACE=$HERDR_WORKSPACE_ID"
    ```
-   空なら §5 の `cwd` 突き合わせ（`python3` のスニペット）を実行して得る。
+   空なら §5 の `cwd` 突き合わせ（`my_workspace.py`）で得る。
    `MY_WORKSPACE` が司令官のワークスペース。以後このワークスペースの implementer/reviewer を使う。
 
 2. **ペイン構成を確認**
@@ -1242,13 +1277,13 @@ Claude Code 固有。使えない環境での扱いは手順6）。
 1. 自分の文脈の大きさを測る（Claude Code 固有。測れない環境、または失敗したら
    この節を丸ごと飛ばす。他のエージェントでは飛ばしてよい）:
 
+   ```bash
+   python3 <スキルのディレクトリ>/scripts/context_size.py
    ```
-   python3 -c "
-   import glob,json,os
-   f=glob.glob(os.path.expanduser('~/.claude/projects/*/'+os.environ['CLAUDE_CODE_SESSION_ID']+'.jsonl'))[0]
-   u=[json.loads(l)['message']['usage'] for l in open(f) if '\"type\":\"assistant\"' in l][-1]
-   print(u['input_tokens']+u.get('cache_read_input_tokens',0)+u.get('cache_creation_input_tokens',0))"
-   ```
+
+   `~/.claude/projects/*/$CLAUDE_CODE_SESSION_ID.jsonl` の最後の assistant の usage から
+   `input_tokens` + `cache_read_input_tokens` + `cache_creation_input_tokens` を足した1つの整数を出す。
+   何も出ず終了コードが 1 なら測れていない（この節を丸ごと飛ばす）。
 
 2. **150,000 を超えていて、かつ区切りなら compact する。** 区切りとは、マージの検証・計画書の
    更新・次の孫の spawn まで済み、状態が計画書に書き出されていて、**未処理の孫の報告が
@@ -1400,9 +1435,11 @@ test "${HERDR_ENV:-}" = 1
 `ocw` が作成時に保存した起動行から読む。
 
 ```bash
-herdr pane get <pane-id>   # result.pane.cwd が、そのペインのワークツリー
-sed -n "s/.*--name '\(.*\)'.*/\1/p" "$(git -C <ペインの cwd> rev-parse --absolute-git-dir)/ocw-agent-<役割>"
+python3 <スキルのディレクトリ>/scripts/agent_name.py <pane-id> <役割>
 ```
+
+`herdr pane get <pane-id>` の `result.pane.cwd`（そのペインのワークツリー）の git ディレクトリにある
+`ocw-agent-<役割>` から `--name '…'` を読んで出す（何も出ず終了コード1なら、下のとおりフォールバックへ落ちる）。
 
 `<役割>` は `commander` / `implementer` / `reviewer`。表示された名前が宛先名の候補になる。
 `ListAgents` を呼び、その名前と**完全に一致する行がちょうど1つ**なら、その名前を宛先にする。
@@ -1557,22 +1594,13 @@ implementerも `working` になっており、複数ヒットして自分のwork
    （2026-10-11、herdr 0.9.0 で確認）。**この環境変数はプロセスが起動したときに受け継いだ
    値で、ペインを別の workspace へ移しても変わらない**（下の注意参照）。
    ```bash
-   echo "$HERDR_WORKSPACE_ID"
+   python3 <スキルのディレクトリ>/scripts/my_workspace.py   # 1・2 を順に試して ID を出す
    ```
 2. **空のとき（herdr の外のシェルなど）だけ、`cwd` 突き合わせへ落ちる。** `python3` が
    起動時に継承する現在の作業ディレクトリ（傘ブランチのワークツリーの絶対パス）を使い、
    `herdr pane list` の各pane の `cwd` と突き合わせる:
-   ```bash
-   herdr pane list | python3 -c "
-   import sys, json, os
-   my_cwd = os.getcwd()
-   ids = {p['workspace_id'] for p in json.load(sys.stdin)['result']['panes'] if p.get('cwd') == my_cwd}
-   for i in sorted(ids):
-       print(i)
-   "
-   ```
    司令官の作業ディレクトリと一致するpaneのworkspace_idが司令官のworkspace。傘
-   ワークスペースは複数pane（3ペイン）が同じ`cwd`を持つため、`set` で重複を1つにまとめている。
+   ワークスペースは複数pane（3ペイン）が同じ`cwd`を持つため、重複は1つにまとめて出す（`my_workspace.py` がする）。
 
 **注意**: ペインを別の workspace へ移すと、そのペインの workspace ID は変わる（herdr の
 公式スキルの記述）。一方 `$HERDR_WORKSPACE_ID` は移したあとも古い値のままで、`cwd` 突き合わせにも
