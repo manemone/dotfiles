@@ -63,6 +63,12 @@ OpenCode は `${XDG_CONFIG_HOME:-~/.config}/opencode/skills/umbrella-orchestrato
 | `agent_name.py <pane-id> <役割>` | `SendMessage` の宛先名の候補（出なければフォールバック） | §5 手順2 |
 | `my_workspace.py` | 自分のワークスペース ID（1行1件。出なければ終了コード1） | §5「自分のworkspaceの見つけ方」 |
 
+### push の打ち方（全コマンド共通）
+
+pre-push フックがテストを流すリポでは、このスキルでコミットを送る `git push`（ブランチの削除は除く）は、
+計画書の更新や `/check` からのものも含め全て、`pr-review-loop`「全件を流すフックと push の打ち方」の形で打つ
+（時間切れで殺されない形で打ち、終了コード 0 と `git ls-remote` の SHA 一致を確かめてから次へ進む）。→ `spawn.md`
+
 ### references/ の読みどき
 
 各節の「→」が、その場面で読むファイルを指す（`plan-format.md`・`review-verdict.md`・`ci-check.md`・`spawn*.md`・`check-*.md`・`finalize.md`・`autopilot-cron.md`・
@@ -225,7 +231,7 @@ python3 <スキルのディレクトリ>/scripts/ci_state.py <PR番号> [-R <own
    - Herdr あり: `ocw -H --no-commander --label "<孫のラベル>" <孫ブランチ名> <傘ブランチ名>`
      （ラベルは §5「ワークスペースラベル」の書式で**叩く前に**用意する）。**`<傘ブランチ名>` を省略しない。**
      省略すると base が既定ブランチになり、その孫は将来 `ocw rm` が**ほぼ確実に** `--force` を要求する（§3.3）。
-     - Herdr なし: `git worktree add` を直書きせず、`ocw <孫ブランチ名> <傘ブランチ名>` を表示して案内する（理由と案内の文は `spawn.md`）
+     - Herdr なし（同じリポ）: `git worktree add -b <孫ブランチ名> ../<dir> <傘ブランチ名>` を表示して案内する。`ocw` を経由しないので base が残らず、`ocw rm` は後で `--force` を要求する（§3.3）。他リポの孫の `ocw` 経路とは別（理由と案内の文は `spawn.md`）
    - 起動した implementer ペインへ、**§5「AI間送信手順（二段構え）」で**送る（既定は `SendMessage`）
 3. **計画書を更新**: 状況を `⬜ 待機中` → `🔄 実装中` にして commit + push
 
