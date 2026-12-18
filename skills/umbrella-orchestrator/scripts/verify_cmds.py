@@ -10,18 +10,21 @@ pr-review-loop Phase 0.5 と同じ方式（`.claude/pr-review.yml` が最優先�
 先頭が `#` の行や行末の `&&` が壊れる）。何も出なければ検証をスキップする（失敗扱いにしない）。pr-review.yml が `lint_cmd: null` / `test_cmd: null` なら、その種類はスキップ。
 """
 
+import importlib.util
 import os
 import re
 import sys
 
-# 先に当たった1つだけを使う（Gemfile があれば他は見ない）
-DETECT = [
-    (("Gemfile",), "bundle exec rubocop", "bundle exec rspec"),
-    (("pyproject.toml", "setup.py", "setup.cfg"), "ruff check", "python -m pytest"),
-    (("package.json",), "npx eslint .", "npx jest"),
-    (("go.mod",), "go vet ./...", "go test ./..."),
-    (("Cargo.toml",), "cargo clippy --all-targets", "cargo test"),
-]
+
+
+def _load_detect():
+    """言語の自動検出と既定コマンドの表は pr-review-loop の `pr_review_config.py` が正典（ADR DOC-2612181735 §2.1）。
+    兄弟のスキルのディレクトリから読む（2つのスキルは同じ親の下に配られる）。"""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "pr-review-loop", "scripts", "pr_review_config.py")
+    spec = importlib.util.spec_from_file_location("pr_review_config", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.detect
 
 
 def _indent(line):
@@ -112,10 +115,9 @@ def read_config(root):
 def resolve(root):
     cfg = read_config(root)
     lint = test = None
-    for files, lint_cmd, test_cmd in DETECT:
-        if any(os.path.exists(os.path.join(root, f)) for f in files):
-            lint, test = lint_cmd, test_cmd
-            break
+    found = _load_detect()(root)
+    if found:
+        _, lint, test = found
     if "lint_cmd" in cfg:
         lint = cfg["lint_cmd"]
     if "test_cmd" in cfg:

@@ -51,6 +51,8 @@ python3 <スキルのディレクトリ>/scripts/pr_review_config.py lang
 | rust | `cargo clippy --all-targets` | `cargo test` |
 | unknown | （スキップ） | （スキップ） |
 
+この表の実体は `scripts/pr_review_config.py` の `DETECT_ORDER`（umbrella-orchestrator の `verify_cmds.py` も同じ表を読む）。変えるときはこの表と合わせる。
+
 **マーカー**は未設定なら以下のデフォルト値:
 
 - 承認: `🤖✅ 承認`

@@ -25,7 +25,11 @@
 
 - `bin/` に置くのは、スキルの外でも人間が叩く道具か、`ocw` の機能に近いもの（Herdr・ワークツリーの操作）に限る
 - 2つのスキルで使うものは、正典を持つ側のスキルの `scripts/` に置き、もう片方は兄弟のスキルのディレクトリ
-  （`<スキルのディレクトリ>/../<正典のスキル>/scripts/…`）として参照する。寄せ先の最終決定は孫5
+  （`<スキルのディレクトリ>/../<正典のスキル>/scripts/…`）として参照する。実際の置き場所:
+  - 言語の自動検出と既定の lint / test コマンドの表: `pr-review-loop/scripts/pr_review_config.py` が正典。
+    `umbrella-orchestrator/scripts/verify_cmds.py` はこの表を兄弟のスキルのディレクトリ経由で読む（表を2か所に持たない）
+  - 文脈の大きさの測り方（`context_size.py`）: `umbrella-orchestrator/scripts/` が正典。pr-review-loop は兄弟のスキルのディレクトリ経由で使う
+  - `ci_state.py`・`review_verdict.py`: umbrella-orchestrator だけが使うので、そのまま `umbrella-orchestrator/scripts/` に置く
 
 ### 2.2 言語: Python 3（標準ライブラリのみ）
 
@@ -78,7 +82,7 @@ Claude Code の設定（`claude/settings.json` の allow）は、実行ファイ
   本文が「読めなければ宣言なし」と決めていて、読めない側がマージの側へ倒れないことを最優先にするため。
   読む版は PR の base のリモートで、作業ツリーや head は根拠にしない。この判定は `bin/tests/test_prl_scripts.py` で固定した
 - 文脈の大きさの測り方は `umbrella-orchestrator/scripts/context_size.py` を `<スキルのディレクトリ>/../umbrella-orchestrator/scripts/…` で
-  使い、pr-review-loop 側に同じものを作らない（2.1 の「2つのスキルで使うもの」）。寄せ先の最終決定は孫5
+  使い、pr-review-loop 側に同じものを作らない（2.1 の「2つのスキルで使うもの」。置き場所の一覧も 2.1）
 
 ## 3. 却下した案
 

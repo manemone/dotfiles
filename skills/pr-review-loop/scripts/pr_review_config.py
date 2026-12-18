@@ -112,21 +112,28 @@ def parse_declaration(text, fetched=True):
     }
 
 
-def detect_language(cwd="."):
-    def has(*names):
-        return any(os.path.isfile(os.path.join(cwd, n)) for n in names)
+# 言語ごとの既定の (lint, test)。検出の順序は DETECT_ORDER（先に当たった1つだけを使う）。
+# umbrella-orchestrator の verify_cmds.py もこの表を使う（ADR DOC-2612181735 §2.1）
+DETECT_ORDER = [
+    ("ruby", ("Gemfile",), "bundle exec rubocop", "bundle exec rspec"),
+    ("python", ("pyproject.toml", "setup.py", "setup.cfg"), "ruff check", "python -m pytest"),
+    ("javascript", ("package.json",), "npx eslint .", "npx jest"),
+    ("go", ("go.mod",), "go vet ./...", "go test ./..."),
+    ("rust", ("Cargo.toml",), "cargo clippy --all-targets", "cargo test"),
+]
 
-    if has("Gemfile"):
-        return "ruby"
-    if has("pyproject.toml", "setup.py", "setup.cfg"):
-        return "python"
-    if has("package.json"):
-        return "javascript"
-    if has("go.mod"):
-        return "go"
-    if has("Cargo.toml"):
-        return "rust"
-    return "unknown"
+
+def detect(cwd="."):
+    """検出した (言語, lint, test)。当たらなければ None。"""
+    for lang, files, lint, test in DETECT_ORDER:
+        if any(os.path.isfile(os.path.join(cwd, n)) for n in files):
+            return lang, lint, test
+    return None
+
+
+def detect_language(cwd="."):
+    found = detect(cwd)
+    return found[0] if found else "unknown"
 
 
 def run(cmd):
