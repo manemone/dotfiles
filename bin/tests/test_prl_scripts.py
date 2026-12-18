@@ -52,9 +52,19 @@ class DeclaredTest(unittest.TestCase):
             "# default_branch_merge: auto\n",
             "default_branch_merge: auto\ndefault_branch_merge: manual\n",  # 複数あるときは宣言と読まない
             "default_branch_merge: auto\ndefault_branch_merge: auto\n",
+            # 複数行の文字列の中の行は、キーではない（行ごとの読み方では見分けられないので宣言なしに倒す）
+            "test_cmd: \"printf '\ndefault_branch_merge: auto\n'\"\n",
+            "test_cmd: 'a\ndefault_branch_merge: auto\n'\n",
+            "default_branch_merge: auto\ntest_cmd: \"x\n\"\n",
         ]:
             with self.subTest(text=text):
                 self.assertFalse(self.merge(text))
+
+    def test_quoted_values_on_one_line_still_declare(self):
+        self.assertTrue(self.merge("test_cmd: \"a \\\" b\"  # c\ndefault_branch_merge: auto\n"))
+        self.assertTrue(self.merge("test_cmd: 'it''s'\ndefault_branch_merge: auto\n"))
+        d = cfg.parse_declaration("test_cmd: \"x\ny\"\nci_gate: after_approval\n")
+        self.assertIsNone(d["ci_gate"])
 
     def test_ci_declarations(self):
         d = cfg.parse_declaration('ci_gate: "after_approval"\nchild_pr_ci: narrowed\n')

@@ -36,16 +36,28 @@ import urllib.parse
 CONFIG_PATH = ".claude/pr-review.yml"
 
 
+QUOTED = re.compile(r"""^(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')(?:[ \t]+#.*)?$""")
+
+
 def top_level_values(text):
-    """先頭の階層（インデント無し）の `key: value` を {key: [value, ...]} で返す。値の後ろの # コメントは落とす。"""
+    """先頭の階層（インデント無し）の `key: value` を {key: [value, ...]} で返す。値の後ろの # コメントは落とす。
+
+    値が引用符で始まるのに同じ行で閉じない（複数行の文字列）ときは None を返す。複数行の文字列の中の行は
+    先頭の階層に見えてもキーではないが、この読み方は行ごとなので見分けられない。宣言なし（呼び出し側は全部
+    「なし」として扱う）に倒す。
+    """
     out = {}
     for line in (text or "").splitlines():
         m = re.match(r"^([A-Za-z_][A-Za-z0-9_]*):(?:[ \t]+(.*))?$", line.rstrip())
         if not m:
             continue
-        value = re.sub(r"[ \t]+#.*$", "", m.group(2) or "").strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
-            value = value[1:-1]  # SKILL.md の設定の例は "auto" と引用符付きで書く
+        raw = (m.group(2) or "").strip()
+        if raw[:1] in ("\"", "'"):
+            if not QUOTED.match(raw):
+                return None
+            value = raw[1 : raw.rindex(raw[0])]
+        else:
+            value = re.sub(r"[ \t]+#.*$", "", raw).strip()
         out.setdefault(m.group(1), []).append(value)
     return out
 
@@ -60,6 +72,8 @@ def single(values, key, accepted):
 
 def parse_declaration(text, fetched=True):
     values = top_level_values(text)
+    if values is None:
+        values = {}
     return {
         "default_branch_merge": single(values, "default_branch_merge", ("auto",)) == "auto",
         "ci_gate": single(values, "ci_gate", ("after_approval",)),
