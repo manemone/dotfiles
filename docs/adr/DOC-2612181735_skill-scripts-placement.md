@@ -68,6 +68,18 @@ Claude Code の設定（`claude/settings.json` の allow）は、実行ファイ
 全部 `skipping`・Draft）を入力にしたテストで固定する。テストは CI が回す `bin/tests/` に置く
 （`bin/tests/test_umbrella_scripts.py`）。孫3 以降が足す判定も同じ場所に足す。
 
+### 2.6 pr-review-loop 固有の事情（孫3）
+
+- **実行ファイルの名前にマージを示す語を入れない。** `pr-review-loop` は、既定ブランチへのマージの宣言を読むコマンドの
+  文字列に `merge` が含まれると承認ダイアログが出るため、宣言を読む実行ファイルの名前を `pr_review_config.py` にした
+  （キー名を引数にも書かない）。出力の JSON のキー名に `default_branch_merge` が出るのは、コマンド文字列でなく出力なので問題ない
+- **宣言の読み取りは、失敗したら「宣言なし」を返す。** 2.4 の「読めないときは何も出さず終了コード1」の例外で、
+  `pr_review_config.py declared` は 404・権限・ネットワークの失敗を `default_branch_merge: false`（`fetched: false`）の JSON で返す。
+  本文が「読めなければ宣言なし」と決めていて、読めない側がマージの側へ倒れないことを最優先にするため。
+  読む版は PR の base のリモートで、作業ツリーや head は根拠にしない。この判定は `bin/tests/test_prl_scripts.py` で固定した
+- 文脈の大きさの測り方は `umbrella-orchestrator/scripts/context_size.py` を `<スキルのディレクトリ>/../umbrella-orchestrator/scripts/…` で
+  使い、pr-review-loop 側に同じものを作らない（2.1 の「2つのスキルで使うもの」）。寄せ先の最終決定は孫5
+
 ## 3. 却下した案
 
 - **`bin/` に置く**: `bin/` は `$HOME/bin` へ配布され、人間が叩く道具の置き場。スキル専用の読み取りを混ぜると、

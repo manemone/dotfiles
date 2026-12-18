@@ -23,6 +23,32 @@ Figma の変更の PR は、リポの差分に変更が出ない。差分でな�
 相手が他人の PR をレビュワーとしてレビューするなら `pr-group-review`、自分の PR 群の
 レビューを他人に頼む準備は `pr-group-request` を使う（本スキルは他人から返ってきた指摘への対応に使う）。
 
+## 付属の実行ファイル（`scripts/`）
+
+毎回同じ形で叩く・読むものは、本文にコードを写さず、このスキルの `scripts/` の実行ファイルにしてある
+（Python 3 標準ライブラリのみ。`gh` と `herdr` に依存する。置き場所と呼び方の決まりは
+ADR DOC-2612181735_skill-scripts-placement）。**スキルのディレクトリ**（このファイルがあるディレクトリ。
+スキルを読み込んだときに AI のエージェントが示す。示されなければ `~/.claude/skills/pr-review-loop`、
+Codex は `${CODEX_HOME:-~/.codex}/skills/pr-review-loop`、OpenCode は
+`${XDG_CONFIG_HOME:-~/.config}/opencode/skills/pr-review-loop`）を `<スキルのディレクトリ>` と書く。
+呼び方は `python3 <スキルのディレクトリ>/scripts/<名前>.py …`。どれも `--help` で使い方が出る。
+`umbrella-orchestrator` と同じことをするもの（文脈の大きさの測り方・CI の読み方・レビュー判定の読み方）は、
+新しく作らず、兄弟のスキルの実行ファイル（`<スキルのディレクトリ>/../umbrella-orchestrator/scripts/…`）を使う。
+
+| 実行ファイル | 何を渡し・何が返るか | 使う節 |
+|---|---|---|
+| `reviewer_state.py agent <ペインID>` | ペイン自身が報告している agent 種別（無ければ空行） | Phase 0 |
+| `reviewer_state.py status <ペインID>` | `agent_status`（無ければ空行） | Phase 2 Step 2・Phase 3a |
+| `reviewer_state.py name <ペインID>` | `herdr agent start` の NAME（`wEB:p3` → `rv-web-p3`） | Phase 2 Step 2 |
+| `reviewer_state.py wait-ready <ペインID>` | `pane run` で起動した後、最大30秒、`idle` / `done` / `blocked` を待ち、最後の `agent_status` を返す | Phase 2 Step 2 |
+| `reviewer_state.py wait-gone <ペインID>` | `/exit` の後、最大15秒、agent が消えるのを待ち、`gone` か `remains` を返す | Phase 6「レビュワーの会話を新しくする」 |
+| `pr_review_config.py declared <PR> [-R <owner/name>]` | PR の base のリモートの版の `.claude/pr-review.yml` から宣言を読む → JSON（`default_branch_merge`（true は宣言あり。読めない・404・形が違うは false）・`ci_gate`・`child_pr_ci`・`fetched`） | 「既定ブランチへのマージの宣言」 |
+| `pr_review_config.py declared --file .claude/pr-review.yml` | 手元の設定ファイルから同じ形で読む（`ci_gate` / `child_pr_ci` 用。`default_branch_merge` の根拠にしない） | 「CI の扱いの解決」 |
+| `pr_review_config.py lang` | リポジトリ構成から言語を1語（`ruby` / `python` / `javascript` / `go` / `rust` / `unknown`） | Phase 0.5 Step 1 |
+
+`reviewer_state.py` は `herdr pane get` が失敗したとき何も出さず終了コード1で終わる（その場合は推測で値を作らず、
+本文の「unknown 時の確認手順」のとおりペインを目視する）。
+
 ## 前提条件
 
 Herdr内で実行されていること。確認:
@@ -75,7 +101,7 @@ herdr pane list --workspace "$HERDR_WORKSPACE_ID"
 **推測するな。ペイン自身が報告している値を読む。**
 
 ```bash
-herdr pane get "$REVIEWER_PANE" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['result']['pane'].get('agent') or '')"
+python3 <スキルのディレクトリ>/scripts/reviewer_state.py agent "$REVIEWER_PANE"
 ```
 
 得られた値（`claude` / `codex` / `opencode` など）を `$REVIEWER_AGENT` として保存する。
@@ -126,14 +152,11 @@ default_branch_merge: "auto"       # 既定ブランチ向きの PR を、条件
 **設定ファイルがない場合**、リポジトリ構成から自動検出:
 
 ```bash
-if [ -f Gemfile ]; then echo "ruby"
-elif [ -f pyproject.toml ] || [ -f setup.py ] || [ -f setup.cfg ]; then echo "python"
-elif [ -f package.json ]; then echo "javascript"
-elif [ -f go.mod ]; then echo "go"
-elif [ -f Cargo.toml ]; then echo "rust"
-else echo "unknown"
-fi
+python3 <スキルのディレクトリ>/scripts/pr_review_config.py lang
 ```
+
+（`Gemfile` → ruby、`pyproject.toml` / `setup.py` / `setup.cfg` → python、`package.json` → javascript、
+`go.mod` → go、`Cargo.toml` → rust、どれも無ければ unknown。この順で最初に当たったもの）
 
 検出結果に応じたデフォルトコマンド:
 
@@ -178,20 +201,24 @@ Phase 7 手順5）。dotfiles 自身は宣言しない。宣言は、そのリ�
 同じ PR の中で宣言を足して自分でマージできてしまうため）。次のコマンドで読む。`<owner>/<name>` と base は
 **PR があるリポのもの**を `gh pr view <PR番号> --json baseRefName,url` から取る（他リポの PR で cwd のリポを読まない）。
 **このコマンドの中（`grep` のパターンなどを含む）にキー名を書かない。** 承認ダイアログが出る条件にコマンド文字列の
-`merge` が含まれるため。出力は目で読む:
+`merge` が含まれるため（実行ファイルの名前が `pr_review_config.py` なのも同じ理由）。実行ファイルが
+PR のあるリポ・base を `gh pr view` から取り、base の版を読んで JSON を返す:
 
 ```bash
-gh api -H 'Accept: application/vnd.github.raw' 'repos/<owner>/<name>/contents/.claude/pr-review.yml?ref=<base>'
+python3 <スキルのディレクトリ>/scripts/pr_review_config.py declared <PR番号> [-R <owner/name>]
 ```
 
-HTTP 404（ファイルが無い）は宣言なし。取得に失敗した（権限・ネットワーク・タイムアウト）ときも宣言なしとして
-扱い、人間に依頼する従来の経路へ進む。設計と理由は ADR DOC-2611261545_default-branch-merge-opt-in。
+`default_branch_merge` が `true` のときだけ宣言あり。HTTP 404（ファイルが無い）は宣言なし（`fetched: false`）。
+取得に失敗した（権限・ネットワーク・タイムアウト）ときも宣言なしとして
+扱い、人間に依頼する従来の経路へ進む。出力が読めない・終了コードが0でないときも宣言なし。設計と理由は ADR DOC-2611261545_default-branch-merge-opt-in。
 
 ### CI の扱いの解決（`CI_GATE` / `CI_SCOPE`）
 
 **宣言が無いリポでは、従来どおり `CI_GATE=before`・`CI_SCOPE=full`**（CI が現HEADで green であることを、
 承認の前に full suite の一番強い証拠として使う。黙って弱くならない）。次の2つは**リポ側が `.claude/pr-review.yml`
-で宣言したときだけ**効く。どちらも、PR の base を `gh pr view <PR> --json baseRefName` で取り、
+で宣言したときだけ**効く（値は手元の設定ファイルから
+`python3 <スキルのディレクトリ>/scripts/pr_review_config.py declared --file .claude/pr-review.yml` の
+`ci_gate` / `child_pr_ci` で読める）。どちらも、PR の base を `gh pr view <PR> --json baseRefName` で取り、
 `gh repo view --json defaultBranchRef -q .defaultBranchRef.name` の既定ブランチ名と突合してから決める
 （`main` / `master` に固定しない）。**base が既定ブランチなら、宣言があっても `before` / `full` のまま**
 （その PR のマージは人間か、宣言のあるリポでは実装側の `pr-review-loop` で、CI を確認する関門が司令官側に無いため）。
@@ -932,7 +959,7 @@ REVIEW_EOF
 **依頼を送る前（およびレビュワーを起動し直す前）にこの手順を実行すること。`agent_status` が `unknown` なのは「エージェントがいない」場合だけではない（下表）。**
 
 ```bash
-STATUS=$(herdr pane get "$REVIEWER_PANE" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['result']['pane'].get('agent_status',''))")
+STATUS=$(python3 <スキルのディレクトリ>/scripts/reviewer_state.py status "$REVIEWER_PANE")
 ```
 
 `agent_status` は Herdr がエージェント種別によらず同じ語彙で返す値であり、レビュワーが
@@ -1033,7 +1060,7 @@ KIND（`herdr agent start --kind` に渡す種別）と引数を、次の順で�
 ペインの `label` で識別する）。
 
 ```bash
-NAME="rv-$(printf '%s' "$REVIEWER_PANE" | tr 'A-Z:' 'a-z-')"
+NAME=$(python3 <スキルのディレクトリ>/scripts/reviewer_state.py name "$REVIEWER_PANE")
 # 引数なし
 herdr agent start "$NAME" --kind "$KIND" --pane "$REVIEWER_PANE"
 # 引数あり（例: REVIEWER_CMD が "claude --model opus" のとき。-- の後ろに、
@@ -1080,11 +1107,7 @@ herdr pane run "$REVIEWER_PANE" "$REVIEWER_CMD"
 ならない（`agent_not_found` で即失敗する）ので、`agent_status` を短い間隔で見て最大30秒待つ:
 
 ```bash
-for _ in $(seq 1 30); do
-  STATUS=$(herdr pane get "$REVIEWER_PANE" | python3 -c "import json,sys; print(json.load(sys.stdin)['result']['pane'].get('agent_status',''))")
-  case "$STATUS" in idle|done|blocked) break ;; esac
-  sleep 1
-done
+STATUS=$(python3 <スキルのディレクトリ>/scripts/reviewer_state.py wait-ready "$REVIEWER_PANE")
 ```
 
 抜けたあとの `STATUS` が `idle` / `done` でなければ（`unknown` のまま、または `blocked`）、
@@ -1178,12 +1201,10 @@ push して再レビューを依頼した直後（承認後に追加の修正が
    この節を丸ごと飛ばして Phase 3 へ進む）:
 
    ```bash
-   python3 -c "
-   import glob,json,os
-   f=glob.glob(os.path.expanduser('~/.claude/projects/*/'+os.environ['CLAUDE_CODE_SESSION_ID']+'.jsonl'))[0]
-   u=[json.loads(l)['message']['usage'] for l in open(f) if '\"type\":\"assistant\"' in l][-1]
-   print(u['input_tokens']+u.get('cache_read_input_tokens',0)+u.get('cache_creation_input_tokens',0))"
+   python3 <スキルのディレクトリ>/../umbrella-orchestrator/scripts/context_size.py
    ```
+
+   （`umbrella-orchestrator` の実行ファイルを使う。整数を1つ返す。何も出さず終了コード1で終わったら測れなかったので、上のとおり飛ばす）
 
 2. **150,000（claude-ds 以外の Claude は 200,000。`ANTHROPIC_BASE_URL` に `deepseek` を含むかで見分ける） を超えていなければ飛ばして Phase 3 へ進む。** 根拠は DeepSeek の実装役のログでの試算
    （2026-11-03 の 23 セッション。圧縮後 55k に戻り要約出力 8k を足す単純モデル）で、費用の削減は
@@ -1277,7 +1298,7 @@ herdr agent wait "$REVIEWER_PANE" --timeout 600000
 `blocked` でも成立するため、成功で戻っても完了とは限らない:
 
 ```bash
-STATUS=$(herdr pane get "$REVIEWER_PANE" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['result']['pane'].get('agent_status',''))")
+STATUS=$(python3 <スキルのディレクトリ>/scripts/reviewer_state.py status "$REVIEWER_PANE")
 ```
 
 - `blocked` → 出力を読んで可能なら回答。人手が必要なら停止してユーザーに伝える。
@@ -1557,12 +1578,10 @@ herdr pane send-keys "$REVIEWER_PANE" Enter
    エージェントが消える（`herdr pane get` の `agent` が空になる）まで最大15秒、1秒間隔で見る:
 
 ```bash
-for _ in $(seq 1 15); do
-  AGENT=$(herdr pane get "$REVIEWER_PANE" | python3 -c "import json,sys; print(json.load(sys.stdin)['result']['pane'].get('agent') or '')")
-  test -z "$AGENT" && break
-  sleep 1
-done
+python3 <スキルのディレクトリ>/scripts/reviewer_state.py wait-gone "$REVIEWER_PANE"
 ```
+
+   `gone` が返れば消えた。`remains`（または出力なし）なら消えなかったものとして扱う。
 
    **消えなかったら、作り直さず従来どおり同じ会話に再依頼する**（手順3をやらず、下の送信へ進む）。
    強制的に閉じない（`herdr pane close` はペインごと消え、`reviewer` ラベルが失われる）
