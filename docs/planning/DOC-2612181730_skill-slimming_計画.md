@@ -23,7 +23,7 @@
 
 | 孫 | ブランチ | 内容 | 状況 |
 |---|---|---|---|
-| 1 | `ss-01-uo-scripts` | umbrella-orchestrator のコードを実行ファイルへ。置き場所の ADR | 🔄 実装中 |
+| 1 | `ss-01-uo-scripts` | umbrella-orchestrator のコードを実行ファイルへ。置き場所の ADR | ✅ PR #283 マージ済 |
 | 2 | `ss-02-uo-references` | umbrella-orchestrator を芯と `references/` に分ける | ⬜ 待機中 |
 | 3 | `ss-03-prl-scripts` | pr-review-loop のコードを実行ファイルへ | ⬜ 待機中 |
 | 4 | `ss-04-prl-references` | pr-review-loop を芯と `references/` に分ける | ⬜ 待機中 |
@@ -182,6 +182,7 @@ figma-design-workflow 19KB（`references/` 済み）。
   実行ファイルの置き場所の既定（設計1）、芯に残すものと references へ出すものの線引き、参照元の書き換えを孫5 に集めたこと、
   コードブロックの量を測り直して本命を孫2・孫4 としたこと（背景4）
 - 2026-12-18: 孫1 を spawn
+- 2026-12-18: 孫1（PR #283）をマージ。実行ファイルは `skills/umbrella-orchestrator/scripts/` に置き、テストは `bin/tests/test_umbrella_scripts.py`（ADR DOC-2612181735）。傘ブランチで `bin/tests/lint.sh`・`bin/tests` 全件・`doc-id verify` を確認。`bin/tests` は `test_ocw` の未生成ブランチのテスト1件がこのマシンの git 2.34 で落ちるが、master でも同じく落ち、CI では通る（孫1 とは無関係）
 
 ## 最終 PR で人間に確認すること
 
