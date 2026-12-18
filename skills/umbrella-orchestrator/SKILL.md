@@ -757,7 +757,7 @@ gh pr view <PR番号> -R <owner/name> --json baseRefName,reviews,commits
    - `git merge --ff-only origin/<傘ブランチ>`（`git pull` は使わない。失敗したら
      傘ブランチのローカルに未pushのコミットがあり fast-forward できない。`reset --hard`
      等で憶測により解決せず、検証を中断して人間に報告する）
-   - lint / test のコマンドは実行ファイルが決める（pr-review-loop Phase 0.5 と同じ方式）。出た行をそのまま順に実行する:
+   - lint / test のコマンドは実行ファイルが決める（pr-review-loop Phase 0.5 と同じ方式）。`lint<TAB>` / `test<TAB>` / `doc-id<TAB>` で始まる行ごとに、タブの後ろから次の種類の行の直前まで（複数行の値は改行を含む）をそのまま順に実行する:
      ```bash
      python3 <スキルのディレクトリ>/scripts/verify_cmds.py
      ```

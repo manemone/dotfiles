@@ -250,6 +250,17 @@ class VerifyCmdsTest(unittest.TestCase):
         plain = "markers:\n  test_cmd: no\nlint_cmd: make lint   # メモ\n"
         self.assertEqual(self.resolve([], plain), [("lint", "make lint")])
 
+    def test_cli_keeps_multiline_commands_as_written(self):
+        # 改行を `; ` に置き換えると、先頭の # の行でコマンド全体がコメントになる・行末の && が構文エラーになる
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, ".claude").mkdir()
+            Path(d, ".claude", "pr-review.yml").write_text("lint_cmd: |\n  true &&\n  echo lint\ntest_cmd: |\n  # full suite\n  echo test\n")
+            out = subprocess.run([sys.executable, str(SCRIPTS / "verify_cmds.py"), d], capture_output=True, text=True).stdout
+        self.assertEqual(out, "lint\ttrue &&\necho lint\ntest\t# full suite\necho test\n")
+        test_cmd = out.split("test\t", 1)[1]
+        run = subprocess.run(["sh", "-c", test_cmd], capture_output=True, text=True)
+        self.assertEqual((run.returncode, run.stdout), (0, "test\n"))
+
     def test_nothing_detected_means_skip(self):
         self.assertEqual(self.resolve([]), [])
 
