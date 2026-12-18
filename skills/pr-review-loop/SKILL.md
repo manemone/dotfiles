@@ -7,21 +7,10 @@ description: "PRレビューサイクルを自動化。Herdrワークスペー�
 
 Herdrワークスペース内の `reviewer` ペインと連携してPRレビューサイクルを自動化する。
 
-**AI 不問。** 司令官（このスキルを読んでいる側）もレビュワーも、特定の AI コーディング
-エージェントを前提としない。Herdr が対応するエージェント（`herdr integration status` で
-一覧できる。Claude Code / Codex / OpenCode など）であれば、`agent_status` による状態
-取得と `umbrella-orchestrator` §5 の送信手順（`herdr agent prompt` を含む）による依頼送信という本スキルの2つの接点はどれも同じように使える。
-司令官とレビュワーが別のエージェントであってもよい。
-
-本スキルには工程計測用の `ocw-meter` 呼び出しが含まれる。すべて fail-open であり、
-`ocw-meter` が存在しない環境でも本スキルは完全に動作する。
-計測はレビュー判定に一切影響しない。
-
-Figma の変更の PR は、リポの差分に変更が出ない。差分でなく記録（前後の数・絵）で見る。見方は
-`figma-design-workflow` の `references/record.md`。
-
-相手が他人の PR をレビュワーとしてレビューするなら `pr-group-review`、自分の PR 群の
-レビューを他人に頼む準備は `pr-group-request` を使う（本スキルは他人から返ってきた指摘への対応に使う）。
+**AI 不問**（Claude Code / Codex / OpenCode など、Herdr が対応するエージェントなら司令官もレビュワーも同じ手順。別のエージェントでもよい）。
+工程計測の `ocw-meter` 呼び出しはすべて fail-open で、無くても動き、レビュー判定に影響しない。
+Figma の変更の PR は差分でなく記録で見る（`figma-design-workflow` の `references/record.md`）。他人の PR をレビューする側は `pr-group-review`、レビューを頼む準備は `pr-group-request`。
+→ `intro.md`（この前置きの元の文）
 
 この SKILL.md は、流れと判断と「壊すと事故になる線引き」だけを持つ。手順の細部・コマンドの書き方・フォールバック・
 レビュー指示ファイルのテンプレート・経緯の説明は、スキルのディレクトリの `references/` にある（本文の各節末の「→」が案内する）。
@@ -39,21 +28,6 @@ Figma の変更の PR は、リポの差分に変更が出ない。差分でな�
 - `pr_review_config.py declared <PR> [-R <owner/name>]` / `declared --file …` / `lang` — 宣言の読み取り・言語の検出
 
 何を渡し・何が返るかの表は → `scripts.md`。`reviewer_state.py` は `herdr pane get` が失敗したとき何も出さず終了コード1で終わる（推測で値を作らず、ペインを目視する）。
-
-### references/ の読みどき
-
-| 場面 | 読むファイル（`references/`） |
-|---|---|
-| 設定のキー・言語別の既定コマンド／既定ブランチへのマージの宣言／`CI_GATE` と `CI_SCOPE` | `config-resolution.md` / `declaration-default-branch-merge.md` / `ci-gate-scope.md` |
-| PR を作る・Ready にする・push する／全件を流すフック | `draft-ready.md` / `push-hooks.md` |
-| Phase 1（コンテキスト収集）・Phase 1.5（自己レビュー） | `phase1-context.md` / `self-review.md` |
-| finding・テスト不足の判定基準（レビュー指示ファイルに貼る本文もここ） | `finding-gate.md` / `risk-based-testing.md` |
-| GitHub への投稿 | `github-write.md` |
-| レビュー指示ファイルを作る（Phase 2 Step 1） | `review-request-file.md`（置き場所・置換）/ `review-request-template.md`（本体） |
-| レビュワーの状態確認・起動し直し／依頼の送信・配信確認 | `reviewer-launch.md` / `send-request.md` |
-| 区切りでの自己 compact | `self-compact.md` |
-| Phase 3 / Phase 5 / Phase 6 / レビュワーの会話を新しくする | `review-wait.md` / `fix-phase.md` / `reply-rereview.md` / `fresh-reviewer.md` |
-| Phase 7（承認の確認・マージの分岐・完了報告）／宣言のあるリポの既定ブランチ向きのマージ | `approval-and-report.md` / `merge-declared-default-branch.md` |
 
 各 Phase の開始・終了にある `ocw-meter` の呼び出し（fail-open。`phase.start` / `phase.end` / `review.round`）は、その Phase の
 `references/` に元のコマンドのまま書いてある。計測はレビュー判定に影響しない。
@@ -344,11 +318,7 @@ STATUS=$(python3 <スキルのディレクトリ>/scripts/reviewer_state.py stat
 
 1. 測る: `python3 <スキルのディレクトリ>/../umbrella-orchestrator/scripts/context_size.py`（整数を1つ返す。何も出さず終了コード1なら、この節を丸ごと飛ばす）
 2. **150,000（claude-ds 以外の Claude は 200,000。`ANTHROPIC_BASE_URL` に `deepseek` を含むかで見分ける）を超えていなければ飛ばす。**
-3. 超えていたら、リポの外の一時ファイルに復帰メモを書く（先頭に compact 後に何をするか。(1)(2) は「Phase 3 に戻る・依頼は再送しない」、(3) は「計画書の続きから実装を再開する。レビュー待ちではない」。
-   続きに要る値・済んだこと・作業中の判断とその理由・残り・次の一手も書く）。
-4. `ocw self-compact "復帰メモ <メモの絶対パス> を最初に読む。…"` を実行し、**成功したら新しい作業を始めずそのターンを終える。** `herdr agent prompt` を自分で直接打たない。
-5. **使えない・拒否・失敗・Claude Code 以外なら、何もせず先へ進む。** 人間に提案も通知もしない。拒否は回避せず、同じ区切りで繰り返さない。
-6. 復帰したらメモを読んで続ける（一時ファイルは消す）。
+3. 超えていたら、復帰メモを書いて `ocw self-compact` を実行する（手順3〜6の細部は `self-compact.md`）。**使えない・拒否・失敗・Claude Code 以外なら、何もせず先へ進む。** 人間に提案も通知もしない。拒否は回避せず、同じ区切りで繰り返さない。
 
 **(3) は別の手順**: 手順1の測り方と手順2の閾値を使い、WIP・チェックポイントのコミットは区切りでない。回数の上限は無い代わりに、
 前回の compact から文脈が 100,000 以上増えていなければ見送る（この増分は (3) だけの条件）。復帰メモは実装途中用にする。
@@ -472,10 +442,7 @@ Phase 2 Step 2 の手順で起動し直し、**Step 3 と同じ文言で始め�
    `CI_GATE=before` ならパスしていること。`after` なら赤でないことだけ確認し、待たずに5へ進む。赤なら承認が誤りだったので、承認したレビュワーに知らせて Phase 5 へ戻る。
 5. **マージするのは、宣言のあるリポの既定ブランチ向きの PR だけ。それ以外の PR はマージしない。**
    承認はマージ許可ではなく、次の分岐で渡す相手（または自分でマージするか）を決める。
-   まず、`gh repo view --json defaultBranchRef -q .defaultBranchRef.name` でこのリポジトリの
-   既定ブランチ名を取得し、`gh pr view <PR番号> --json baseRefName` の base と突合する。
-   **`main` / `master` に固定しない。** リポジトリによって既定ブランチ名は異なり、
-   `main`/`master`のどちらでもない名前（例: `trunk`）を既定ブランチにしているリポジトリもある
+   まず `gh repo view --json defaultBranchRef -q .defaultBranchRef.name` の既定ブランチ名を、`gh pr view <PR番号> --json baseRefName` の base と突合する（`main` / `master` に固定しない）。
    - **base が既定ブランチ名と一致する** → 上の「既定ブランチへのマージの宣言」で、**その PR のリポの base の版**から
      宣言を読む。
      - **宣言なし**（読めなかった場合を含む）→ 従来どおり、人間に「承認済み。マージしてください」と伝えて止まる
@@ -488,11 +455,7 @@ Phase 2 Step 2 の手順で起動し直し、**Step 3 と同じ文言で始め�
      **最後の行動として**承認を司令官へ1回だけ報告して止まる。**渡されていなければ**、
      人間に「承認済み。司令官（または人間）がマージする」と伝えて止まる。
      この PR は宣言があっても読まない・マージしない
-   - 報告の本文は「孫N `<孫ブランチ名>` の PR #<番号> が HEAD <短縮SHA> で承認されました。
-     マージをお願いします。」だけにする（承認の根拠は司令官が `gh` で自分で確認する。
-     本文に判定の詳細を書き足さない）。送り方は `umbrella-orchestrator/SKILL.md` §5
-     「AI間送信手順（二段構え）」に従う。報告は1回だけで、送れなくても再送せず
-     （司令官の巡回が拾う）、送れなかったことを人間に1行伝えて止まる
+   - 報告の本文は「孫N `<孫ブランチ名>` の PR #<番号> が HEAD <短縮SHA> で承認されました。マージをお願いします。」だけ。報告は1回だけで、送れなくても再送せず、送れなかったことを人間に1行伝えて止まる（送り方は `approval-and-report.md`）
    - 承認後に PR へ変更を push しない（承認は無効になる）。司令官が「再レビューが要る」と
      返してきたら、その指示は新しいレビューサイクルの開始として扱う
 
@@ -522,7 +485,7 @@ command -v ocw-meter >/dev/null && ocw-meter event phase.end --phase done --outc
 ## 安全制約
 
 **禁止事項:**
-- **承認されても、このスキルがマージ（`git merge` / `gh pr merge`）してよいのは、宣言のあるリポ（`.claude/pr-review.yml` の `default_branch_merge: auto`。リモートの base の版から読む）の既定ブランチ向きの PR で、Phase 7 手順5の条件をすべて満たすときだけである。** それ以外は、承認＝マージ許可ではない。宣言の無いリポの既定ブランチ（多くの場合 `main` / `master`。判定方法は Phase 7 手順5）へのマージは従来どおり人間だけが行い（ADR DOC-2609121719、ルート `AGENTS.md`「最重要ルール」）、宣言のあるリポでの例外は ADR DOC-2611261545_default-branch-merge-opt-in が定める。**傘ブランチ向きの孫の PR は宣言の有無によらずマージしない。** 孫が勝手にマージして人間のフィードバックの機会を奪わないよう、司令官（`umbrella-orchestrator` §2.4 の条件を満たしたとき）か人間がマージする（ADR DOC-2610130212_commander-merges-grandchildren）。dotfiles 自身は宣言しない。
+- **承認＝マージ許可ではない。このスキルがマージ（`git merge` / `gh pr merge`）してよいのは、宣言のあるリポの既定ブランチ向きの PR で、Phase 7 手順5の条件をすべて満たすときだけ。** 宣言の無いリポの既定ブランチへのマージは人間だけが行う。**傘ブランチ向きの孫の PR は宣言の有無によらずマージしない**（司令官か人間がマージする）。dotfiles 自身は宣言しない。→ `approval-and-report.md`（元の文・根拠の ADR）
 - コミット履歴を破壊するマージ。GitHub Web UIのsquash mergeは全個別コミットメッセージをsquashコミット本文に連結する。よって各コミットに説明的なメッセージが必要。
 - Force push (`git push --force`, `git reset --hard`)
 - 破壊的削除（untracked files含む）

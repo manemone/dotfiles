@@ -264,6 +264,11 @@ class VerifyCmdsTest(unittest.TestCase):
     def test_nothing_detected_means_skip(self):
         self.assertEqual(self.resolve([]), [])
 
+    def test_doc_id_found_at_bin_first_then_tools(self):
+        # 実体は tools/doc-id/doc-id のリポが多い。bin/doc-id だけを探すと検証の行が黙って出ない
+        self.assertEqual(self.resolve(["tools/doc-id/doc-id"]), [("doc-id", "tools/doc-id/doc-id verify")])
+        self.assertEqual(self.resolve(["bin/doc-id", "tools/doc-id/doc-id"]), [("doc-id", "bin/doc-id verify")])
+
 
 class RmForceCheckTest(unittest.TestCase):
     def test_all_three_conditions(self):

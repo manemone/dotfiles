@@ -4,8 +4,8 @@ pr-review-loop Phase 0.5 と同じ方式（`.claude/pr-review.yml` が最優先�
 
 使い方: verify_cmds.py [<リポのルート>]（省略時はカレントディレクトリ）
 
-コマンドを実行はしない。`lint<TAB><コマンド>` / `test<TAB><コマンド>` と出す（`bin/doc-id` があれば
-`doc-id<TAB>bin/doc-id verify` も出す）。コマンドは、次の `lint<TAB>` `test<TAB>` `doc-id<TAB>` で始まる行の
+コマンドを実行はしない。`lint<TAB><コマンド>` / `test<TAB><コマンド>` と出す（`bin/doc-id` か `tools/doc-id/doc-id` があれば、
+`doc-id<TAB><そのパス> verify` も出す。探す順は `bin/doc-id`、`tools/doc-id/doc-id`）。コマンドは、次の `lint<TAB>` `test<TAB>` `doc-id<TAB>` で始まる行の
 直前までの全部。`|` の複数行の値は、改行を変えずそのまま出す（`;` などに置き換えるとシェルの意味が変わる。
 先頭が `#` の行や行末の `&&` が壊れる）。何も出なければ検証をスキップする（失敗扱いにしない）。pr-review.yml が `lint_cmd: null` / `test_cmd: null` なら、その種類はスキップ。
 """
@@ -127,8 +127,10 @@ def resolve(root):
         out.append(("lint", lint))
     if test:
         out.append(("test", test))
-    if os.path.exists(os.path.join(root, "bin", "doc-id")):
-        out.append(("doc-id", "bin/doc-id verify"))
+    for rel in ("bin/doc-id", "tools/doc-id/doc-id"):  # 先に見つかった1つだけ
+        if os.path.exists(os.path.join(root, rel)):
+            out.append(("doc-id", f"{rel} verify"))
+            break
     return out
 
 

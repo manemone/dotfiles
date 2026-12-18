@@ -54,7 +54,7 @@
      無ければ言語を自動検出する（最初に当たったものだけ）: `Gemfile` → `bundle exec rubocop` + `bundle exec rspec`、
      `pyproject.toml` / `setup.py` / `setup.cfg` → `ruff check` + `python -m pytest`、`package.json` → `npx eslint .` + `npx jest`、
      `go.mod` → `go vet ./...` + `go test ./...`、`Cargo.toml` → `cargo clippy --all-targets` + `cargo test`。
-     検出できなければ検証をスキップ（失敗扱いにしない）。`bin/doc-id` があれば `bin/doc-id verify` の行も出る
+     検出できなければ検証をスキップ（失敗扱いにしない）。`bin/doc-id`、なければ `tools/doc-id/doc-id` があれば、そのパスで `<パス> verify` の行も出る
 
 3. **計画書を更新**
    - 検証通過した孫を `🔄 実装中` / `⏳ CI待ち (PR #XX)` → `✅ PR #XX マージ済` に
