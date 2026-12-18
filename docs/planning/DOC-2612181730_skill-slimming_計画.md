@@ -26,8 +26,8 @@
 | 1 | `ss-01-uo-scripts` | umbrella-orchestrator のコードを実行ファイルへ。置き場所の ADR | ✅ PR #283 マージ済 |
 | 2 | `ss-02-uo-references` | umbrella-orchestrator を芯と `references/` に分ける | ✅ PR #284 マージ済 |
 | 3 | `ss-03-prl-scripts` | pr-review-loop のコードを実行ファイルへ | ✅ PR #285 マージ済 |
-| 4 | `ss-04-prl-references` | pr-review-loop を芯と `references/` に分ける | 🔄 実装中 |
-| 5 | `ss-05-shared-sections` | 重なる節を1か所に寄せ、参照元を直す | ⬜ 待機中 |
+| 4 | `ss-04-prl-references` | pr-review-loop を芯と `references/` に分ける | ✅ PR #286 マージ済 |
+| 5 | `ss-05-shared-sections` | 重なる節を1か所に寄せ、参照元を直す | 🔄 実装中 |
 
 依存:
 
@@ -187,6 +187,8 @@ figma-design-workflow 19KB（`references/` 済み）。
 - 2026-12-18: 孫2（PR #284）をマージ。umbrella-orchestrator の SKILL.md は 52,630 バイト（目安 ≤52KB）。傘ブランチで `bin/tests/lint.sh`・`bin/tests` 全件・`doc-id verify` を確認（`bin/tests` は孫1 のときと同じ1件だけが落ちる）
 - 2026-12-18: 孫3（PR #285）をマージ。pr-review-loop の SKILL.md は 133,348 バイト（本文の分割は孫4）。傘ブランチで `bin/tests/lint.sh`・`bin/tests` 全件（570件。落ちるのは同じ1件だけ）・`doc-id verify` を確認
 - 2026-12-18: 孫4 を spawn
+- 2026-12-18: 孫4（PR #286）をマージ。pr-review-loop の SKILL.md は 51,454 バイトで、目安（≤44KB）にはまだ届かない。重なる節を寄せる孫5 で減る分を見て、最終 PR で大きさを報告する。傘ブランチで `bin/tests/lint.sh`・`bin/tests` 全件（落ちるのは同じ1件だけ）・`doc-id verify` を確認
+- 2026-12-18: 孫5 を spawn
 
 ## 最終 PR で人間に確認すること
 
