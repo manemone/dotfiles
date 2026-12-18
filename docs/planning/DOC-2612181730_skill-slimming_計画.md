@@ -27,7 +27,7 @@
 | 2 | `ss-02-uo-references` | umbrella-orchestrator を芯と `references/` に分ける | ✅ PR #284 マージ済 |
 | 3 | `ss-03-prl-scripts` | pr-review-loop のコードを実行ファイルへ | ✅ PR #285 マージ済 |
 | 4 | `ss-04-prl-references` | pr-review-loop を芯と `references/` に分ける | ✅ PR #286 マージ済 |
-| 5 | `ss-05-shared-sections` | 重なる節を1か所に寄せ、参照元を直す | 🔄 実装中 |
+| 5 | `ss-05-shared-sections` | 重なる節を1か所に寄せ、参照元を直す | ✅ PR #287 マージ済 |
 
 依存:
 
@@ -189,6 +189,7 @@ figma-design-workflow 19KB（`references/` 済み）。
 - 2026-12-18: 孫4 を spawn
 - 2026-12-18: 孫4（PR #286）をマージ。pr-review-loop の SKILL.md は 51,454 バイトで、目安（≤44KB）にはまだ届かない。重なる節を寄せる孫5 で減る分を見て、最終 PR で大きさを報告する。傘ブランチで `bin/tests/lint.sh`・`bin/tests` 全件（落ちるのは同じ1件だけ）・`doc-id verify` を確認
 - 2026-12-18: 孫5 を spawn
+- 2026-12-18: 孫5（PR #287）をマージ（3ファイルの小さい修正）。最終の大きさは umbrella-orchestrator 52,630 バイト・pr-review-loop 51,454 バイトで、pr-review-loop は目安（≤44KB）を約7KB超える。傘ブランチで `bin/tests/lint.sh`・`bin/tests` 全件（落ちるのは同じ1件だけ）・`doc-id verify` を確認。全孫マージ済みのため最終 PR へ進む
 
 ## 最終 PR で人間に確認すること
 
