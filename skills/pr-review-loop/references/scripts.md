@@ -6,8 +6,8 @@
 
 毎回同じ形で叩く・読むものは、本文にコードを写さず、このスキルの `scripts/` の実行ファイルにしてある
 （Python 3 標準ライブラリのみ。`gh` と `herdr` に依存する。置き場所と呼び方の決まりは
-ADR DOC-2612181735_skill-scripts-placement）。**スキルのディレクトリ**（このファイルがあるディレクトリ。
-スキルを読み込んだときに AI のエージェントが示す。示されなければ `~/.claude/skills/pr-review-loop`、
+ADR DOC-2612181735_skill-scripts-placement）。**スキルのディレクトリ**（`SKILL.md` があるディレクトリ。このファイルは `references/` の中にあるので、このファイルのある
+ディレクトリの1つ上。スキルを読み込んだときに AI のエージェントが示す。示されなければ `~/.claude/skills/pr-review-loop`、
 Codex は `${CODEX_HOME:-~/.codex}/skills/pr-review-loop`、OpenCode は
 `${XDG_CONFIG_HOME:-~/.config}/opencode/skills/pr-review-loop`）を `<スキルのディレクトリ>` と書く。
 呼び方は `python3 <スキルのディレクトリ>/scripts/<名前>.py …`。どれも `--help` で使い方が出る。

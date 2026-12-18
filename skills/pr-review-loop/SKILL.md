@@ -231,7 +231,7 @@ Bash の `run_in_background: true`）で打ち、終了コード 0 と `git ls-r
 ## テストの判断基準（risk-based testing）
 
 実装者とレビュワーが**同じ基準**で使う。**テスト不足を finding にしてよいのは、そのテストが無いと逃す具体的で現実的な regression を説明でき、既存テストでは検出できず、
-下位層で保証済みの性質の再検証でも implementation detail でもなく、assertion 追加や scenario 統合で足りない場合だけ。** 「あったほうが安心」「新しい method だから」「念のため」は理由にならない。
+下位層で保証済みの性質の再検証でも implementation detail でもない場合だけ。新しい example を足す前に、既存 example への assertion 追加や scenario 統合で補えないかを確認し、補えるならその形で指摘する。** 「あったほうが安心」「新しい method だから」「念のため」は理由にならない。
 逃す regression と、なぜ既存 spec では捕まらないかを書けない指摘は finding ではない。→ `risk-based-testing.md`
 （入口判定の5項目・リスク分類・edge case の扱い。`{{RISK_BASED_TESTING}}` に貼る本文もこのファイル）
 
