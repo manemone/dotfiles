@@ -324,6 +324,9 @@ python3 <スキルのディレクトリ>/scripts/ci_state.py <PR番号> [-R <own
 
 返りの `state` は `red` / `draft` / `running` / `green` / `all-skipping` / `no-checks` / `unknown`（下の読み方どおり。
 `all-skipping` と `draft` と `unknown` は green と読まない）。`failing` に赤のチェック名とリンクが入る。
+Ready の時刻や head のワークフローを取得できなかったときは、`green` と読まず終了コード 2 と標準エラー出力で止まる
+（取得失敗を「最初から Ready」と読むと、古い結果でマージしてしまう）。`ready_for_review` が1つも無いリポは待たない
+（`ready_trigger` が `false`）。ワークフローを読めない・外部の CI のときは待つ側（`running`）に倒す。
 実行ファイルは内部で次の2つを順に叩く（必須チェックがあれば1つ目、`no required checks` なら2つ目）:
 
 ```bash

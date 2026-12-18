@@ -10,7 +10,9 @@ SKILL.md の本文に書いてあった読み方を実行ファイルへ移し�
 - `ocw rm -f` の3条件（1つでも外れたら ok にならない）
 """
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import subprocess
@@ -125,8 +127,8 @@ def chk(*buckets, started=None):
 
 
 class CiStateTest(unittest.TestCase):
-    def state(self, checks, draft=False, ready_at=None):
-        return ci.evaluate(checks, draft, ready_at)["state"]
+    def state(self, checks, draft=False, ready_at=None, trigger=True):
+        return ci.evaluate(checks, draft, ready_at, trigger)["state"]
 
     def test_red_pending_green(self):
         self.assertEqual(self.state(chk("pass", "fail")), "red")
@@ -150,6 +152,68 @@ class CiStateTest(unittest.TestCase):
         self.assertEqual(self.state(old, ready_at="2026-01-02T00:00:00Z"), "running")
         new = old + chk("pass", started="2026-01-02T00:00:05Z")
         self.assertEqual(self.state(new, ready_at="2026-01-02T00:00:00Z"), "green")
+
+    def test_no_ready_for_review_trigger_means_no_wait(self):
+        # Ready で新しい実行が作られないリポは、Ready より前の pass をそのまま読む
+        old = chk("pass", started="2026-01-01T00:00:00Z")
+        self.assertEqual(self.state(old, ready_at="2026-01-02T00:00:00Z", trigger=False), "green")
+        self.assertEqual(self.state(chk("pass", "fail", started="2026-01-01T00:00:00Z"), ready_at="2026-01-02T00:00:00Z", trigger=False), "red")
+
+    def run_main(self, responses, argv=("283",)):
+        """gh の応答を差し替えて main を動かす。responses: [(コマンドの一部, returncode, stdout, stderr)]"""
+        calls = []
+
+        def fake(cmd):
+            calls.append(cmd)
+            joined = " ".join(cmd)
+            for key, rc, out, err in responses:
+                if key in joined:
+                    return subprocess.CompletedProcess(cmd, rc, out, err)
+            raise AssertionError("想定外のコマンド: " + joined)
+
+        orig, ci.run = ci.run, fake
+        try:
+            buf, errbuf = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(errbuf):
+                try:
+                    ci.main(list(argv))
+                    code = 0
+                except SystemExit as e:
+                    code = e.code
+            return code, buf.getvalue(), errbuf.getvalue()
+        finally:
+            ci.run = orig
+
+    PASS_OLD = json.dumps([{"name": "c1", "bucket": "pass", "startedAt": "2026-01-01T00:00:00Z"}])
+    BASE = [
+        ("pr view", 0, json.dumps({"isDraft": False, "headRefOid": FULL}), ""),
+        ("pr checks", 0, PASS_OLD, ""),
+        ("repo view", 0, "o/r\n", ""),
+    ]
+
+    def test_timeline_failure_is_not_read_as_ready_from_the_start(self):
+        # 取得失敗（終了コード1・空の出力）を「最初から Ready」と読んで green を返さない
+        code, out, err = self.run_main([("timeline", 1, "", "HTTP 403")] + self.BASE)
+        self.assertEqual(code, 2)
+        self.assertNotIn("green", out)
+
+    def test_repo_view_failure_is_not_green_either(self):
+        base = [r for r in self.BASE if r[0] != "repo view"]
+        code, out, _ = self.run_main([("repo view", 1, "", "network")] + base)
+        self.assertEqual(code, 2)
+        self.assertNotIn("green", out)
+
+    def test_ready_wait_and_the_no_trigger_exception_through_the_entry_point(self):
+        timeline = ("timeline", 0, "2026-01-02T00:00:00Z\n", "")
+        listing = ("contents/.github/workflows?ref", 0, "ci.yml\n", "")
+        raw = lambda text: ("contents/.github/workflows/ci.yml", 0, text, "")  # noqa: E731
+        got = json.loads(self.run_main([timeline, listing, raw("on: [pull_request]\n")] + self.BASE)[1])
+        self.assertEqual(got["state"], "green")  # ready_for_review が無い → 待たない
+        got = json.loads(self.run_main([timeline, listing, raw("on:\n  pull_request:\n    types: [ready_for_review]\n")] + self.BASE)[1])
+        self.assertEqual(got["state"], "running")  # ある → Ready の後の実行を待つ
+        unreadable = [timeline, ("contents/.github/workflows?ref", 1, "", "404")]
+        got = json.loads(self.run_main(unreadable + self.BASE)[1])
+        self.assertEqual(got["state"], "running")  # ワークフローを読めない → 待つ側に倒す
 
     def test_cli_stdin(self):
         d = {"checks": chk("pass", "fail"), "isDraft": False, "readyAt": None}
@@ -176,6 +240,15 @@ class VerifyCmdsTest(unittest.TestCase):
     def test_pr_review_yml_wins_and_null_skips(self):
         got = self.resolve(["go.mod"], 'lint_cmd: "make lint"   # コメント\ntest_cmd: null\n')
         self.assertEqual(got, [("lint", "make lint")])
+
+    def test_yaml_values_keep_the_original_command(self):
+        # 複数行・引用符の中の # ・行末コメント・字下げした行の同名キーは、コマンドをそのまま返す
+        folded = "lint_cmd: null\ntest_cmd: >\n  python3 -m unittest\n  discover -s bin/tests -v\nname: x\n"
+        self.assertEqual(self.resolve([], folded), [("test", "python3 -m unittest discover -s bin/tests -v")])
+        quoted = 'test_cmd: "python3 -m unittest discover -s bin/tests -v # full suite"  # メモ\n'
+        self.assertEqual(self.resolve([], quoted), [("test", "python3 -m unittest discover -s bin/tests -v # full suite")])
+        plain = "markers:\n  test_cmd: no\nlint_cmd: make lint   # メモ\n"
+        self.assertEqual(self.resolve([], plain), [("lint", "make lint")])
 
     def test_nothing_detected_means_skip(self):
         self.assertEqual(self.resolve([]), [])
