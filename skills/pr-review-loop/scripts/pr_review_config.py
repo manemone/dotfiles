@@ -36,28 +36,58 @@ import urllib.parse
 CONFIG_PATH = ".claude/pr-review.yml"
 
 
-QUOTED = re.compile(r"""^(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')(?:[ \t]+#.*)?$""")
+def has_unsupported_syntax(text):
+    """行ごとの読み方では正しく読めない形を含むか。含むなら宣言なしに倒す（呼び出し側は全部「なし」として扱う）。
+
+    - 引用符付きの文字列が、始まった行で閉じない（複数行の文字列）。その中の行は先頭の階層に見えてもキーではない。
+      行頭のキーが引用符付き・値の前に `!!str` などのタグがある・入れ子の値の中、のどこで始まっても同じに扱う
+    - 先頭の階層が `{` / `[` で始まる（ファイル全体が複数行の flow 形式。col 0 の行も中身になりうる）
+    引用符は、行頭・空白・`[`・`{`・`,` の直後に現れたときだけ文字列の始まりとみなす（`it's` の `'` は始まりでない）。
+    ` #` 以降のコメントは見ない。ブロックの文字列（`|` `>`）の中の引用符も数えるので、まれに宣言なしへ過剰に倒れる（安全側）。
+    """
+    for line in (text or "").splitlines():
+        if line[:1] in ("{", "["):
+            return True
+        quote = None
+        i = 0
+        while i < len(line):
+            ch = line[i]
+            if quote is None:
+                if ch == "#" and (i == 0 or line[i - 1] in " \t"):
+                    break
+                if ch in "\"'" and (i == 0 or line[i - 1] in " \t[{,"):
+                    quote = ch
+            elif quote == '"':
+                if ch == "\\":
+                    i += 1
+                elif ch == '"':
+                    quote = None
+            elif ch == "'":
+                if line[i + 1 : i + 2] == "'":
+                    i += 1
+                else:
+                    quote = None
+            i += 1
+        if quote is not None:
+            return True
+    return False
 
 
 def top_level_values(text):
     """先頭の階層（インデント無し）の `key: value` を {key: [value, ...]} で返す。値の後ろの # コメントは落とす。
 
-    値が引用符で始まるのに同じ行で閉じない（複数行の文字列）ときは None を返す。複数行の文字列の中の行は
-    先頭の階層に見えてもキーではないが、この読み方は行ごとなので見分けられない。宣言なし（呼び出し側は全部
-    「なし」として扱う）に倒す。
+    行ごとの読み方で読めない形（`has_unsupported_syntax`）を含むときは None を返す。
     """
+    if has_unsupported_syntax(text):
+        return None
     out = {}
     for line in (text or "").splitlines():
         m = re.match(r"^([A-Za-z_][A-Za-z0-9_]*):(?:[ \t]+(.*))?$", line.rstrip())
         if not m:
             continue
-        raw = (m.group(2) or "").strip()
-        if raw[:1] in ("\"", "'"):
-            if not QUOTED.match(raw):
-                return None
-            value = raw[1 : raw.rindex(raw[0])]
-        else:
-            value = re.sub(r"[ \t]+#.*$", "", raw).strip()
+        value = re.sub(r"[ \t]+#.*$", "", m.group(2) or "").strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]  # SKILL.md の設定の例は "auto" と引用符付きで書く
         out.setdefault(m.group(1), []).append(value)
     return out
 

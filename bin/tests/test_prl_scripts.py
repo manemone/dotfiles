@@ -56,6 +56,10 @@ class DeclaredTest(unittest.TestCase):
             "test_cmd: \"printf '\ndefault_branch_merge: auto\n'\"\n",
             "test_cmd: 'a\ndefault_branch_merge: auto\n'\n",
             "default_branch_merge: auto\ntest_cmd: \"x\n\"\n",
+            "\"test_cmd\": \"printf '\ndefault_branch_merge: auto\n'\"\n",  # 引用符付きのキー
+            "markers:\n  description: \"example\ndefault_branch_merge: auto\n\"\n",  # 入れ子の値
+            "test_cmd: !!str \"printf '\ndefault_branch_merge: auto\n'\"\n",  # タグ付きの値
+            "{test_cmd: x,\ndefault_branch_merge: auto}\n",  # ファイル全体が複数行の flow 形式
         ]:
             with self.subTest(text=text):
                 self.assertFalse(self.merge(text))
@@ -63,6 +67,7 @@ class DeclaredTest(unittest.TestCase):
     def test_quoted_values_on_one_line_still_declare(self):
         self.assertTrue(self.merge("test_cmd: \"a \\\" b\"  # c\ndefault_branch_merge: auto\n"))
         self.assertTrue(self.merge("test_cmd: 'it''s'\ndefault_branch_merge: auto\n"))
+        self.assertTrue(self.merge("lint_cmd: it's fine\n# it's a note\ndefault_branch_merge: auto\n"))
         d = cfg.parse_declaration("test_cmd: \"x\ny\"\nci_gate: after_approval\n")
         self.assertIsNone(d["ci_gate"])
 
