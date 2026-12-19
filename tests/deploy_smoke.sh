@@ -404,6 +404,21 @@ scenario_backup_symlink_idempotent_uninstall() {
 $(list_repo_skills)
 EOF
 
+    # スキルの scripts/ の実行ファイル（ADR DOC-2612181735）が、配布先の symlink
+    # 経由で辿れて、実行権限を保ったまま届くこと。世代の cp -a で権限が落ちると、
+    # 本文から呼ぶ手順が配布後にだけ静かに壊れる。
+    local script rel
+    for script in "$REPO_ROOT"/skills/*/scripts/*; do
+      [ -f "$script" ] || continue
+      [ -x "$script" ] || continue
+      rel="${script#"$REPO_ROOT"/skills/}"
+      if [ -x "$sbx/.claude/skills/$rel" ]; then
+        pass "スキルの実行ファイルが配布先から辿れて実行できる: $rel"
+      else
+        fail "スキルの実行ファイルが配布先から辿れて実行できる: $sbx/.claude/skills/$rel"
+      fi
+    done
+
     if [ -n "$existing_skill" ]; then
       local backup_match=""
       for cand in "$sbx/.claude/skills-backup/$existing_skill".*; do

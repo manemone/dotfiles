@@ -97,7 +97,7 @@ Claude Code がセッション開始時に読み込むグローバルな個人�
 - 大きい出力を文脈へ流し込まない作法（ファイルは必要な行範囲だけ読む・約100行/5,000字超の出力は
   一時ファイルへ書き出して要約だけ見る・長いファイルは丸ごと書き換えず変更する部分だけ編集する）。3エージェント
   共通の文書のため短く保ち、ツール名に依存せず書く。`skills/umbrella-orchestrator/SKILL.md` §3.2 の
-  自動付与指示の3項目と同じ内容（調査: DOC-2610142335）
+  自動付与指示（全文は `skills/umbrella-orchestrator/references/spawn-suffix-same-repo.md` と `spawn-suffix-other-repo.md`）の3項目と同じ内容（調査: DOC-2610142335）
 
 **人格のパーソナライズは `deploy` 不要、`~/.claude/CLAUDE.machine.md` を直接編集するだけで
 即座に反映される。** `~/.claude/CLAUDE.machine.md` は固定パス
