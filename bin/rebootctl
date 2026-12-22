@@ -214,11 +214,27 @@ nas_windows_via_wsl() {
 herdr_state() {
   if ! command -v herdr >/dev/null 2>&1; then
     printf 'missing'
-  elif herdr status server 2>/dev/null | grep -q '^status: running'; then
-    printf 'running'
-  else
-    printf 'stopped'
+    return 0
   fi
+  # grep -q へ直接つなぐと、grep が先に抜けたとき herdr の書き込みが失敗し、pipefail で「止まっている」と読み違える
+  local out
+  out=$(herdr status server 2>/dev/null) || out=""
+  case $'\n'"$out" in
+    *$'\nstatus: running'*) printf 'running' ;;
+    *) printf 'stopped' ;;
+  esac
+}
+
+# 動いている Herdr サーバの版（例: 0.9.5）。読めなければ空
+herdr_server_version() {
+  herdr status server 2>/dev/null | sed -n 's/^version: *//p' | head -n1 || true
+}
+
+# Muse が知らせる復帰コマンドを受け取れない版（0.9.2 より前）なら真。版が読めないときは偽
+herdr_lacks_muse_restore() {
+  [[ "$1" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+) ]] || return 1
+  local n=$((10#${BASH_REMATCH[1]} * 1000000 + 10#${BASH_REMATCH[2]} * 1000 + 10#${BASH_REMATCH[3]}))
+  [ "$n" -lt 9002 ]
 }
 
 cmd_status() {
@@ -304,7 +320,12 @@ cmd_status() {
   fi
   printf 'WSL 側:\n'
   printf '  boot_id       : %s\n' "${boot_id:-?}"
-  printf '  Herdr サーバ  : %s\n' "$herdr"
+  local herdr_ver=''
+  [ "$herdr" = running ] && herdr_ver=$(herdr_server_version)
+  printf '  Herdr サーバ  : %s%s\n' "$herdr" "${herdr_ver:+（$herdr_ver）}"
+  if herdr_lacks_muse_restore "$herdr_ver"; then
+    printf '  → Herdr が 0.9.2 より前なので、再起動のあと Muse の会話は自動で戻りません。更新の手順は docs/reference の DOC-2612220955 にあります\n'
+  fi
   printf 'NAS（確認先は REBOOTCTL_NAS_MOUNT / REBOOTCTL_NAS_UNC）:\n'
   nas_line 'WSL の中のマウント' "$nas_mount"
   nas_line 'Windows から UNC で' "$nas_unc"
