@@ -82,14 +82,38 @@ tr -d ' \n' <~/.config/herdr/session.json | grep -o '"muse","resume"' | wc -l
 
 ## 2. 更新前の版に戻す
 
+更新と同じく全ペインのプロセスが終わるので、会話が作業中でないことを確かめ、Herdr の外の端末で行う。
+
+1. **今の Muse の会話を、更新前とは別の名前で控える。** 更新のあとに始めた会話も戻すため。
+
+   ```bash
+   python3 docs/adr/probes/muse-restore/muse-panes.py save ~/.local/state/reboot-recovery/muse-panes-rollback.json
+   ```
+
+2. **サーバを止め、今の保存データを別名で残してから、前の版で開く。**
+
+   ```bash
+   herdr server stop
+   cp ~/.config/herdr/session.json ~/.config/herdr/session.json.before-rollback
+   cp ~/.local/bin/herdr-old ~/.local/bin/herdr
+   herdr
+   ```
+
+   0.9.5 の `session.json` は 0.9.0 でもそのまま開け、更新のあとに作ったペインも残る。
+
+3. **Muse の会話を開き直す。** 「1. 更新する」の手順5を、`muse-panes-rollback.json` で行う。
+
+前の版が今の `session.json` を開けなかったときだけ、更新前の控えに戻す。**更新のあとに作ったワークスペースとペインは、Herdr に出てこなくなる**
+（`session.json.before-rollback` には残っている）。Muse の会話は更新前の控え `muse-panes.json` で開き直し、更新のあとに始めた会話は
+「3. 控えが無いまま再起動したとき」のとおり手で開く。
+
 ```bash
 herdr server stop
-cp ~/.local/bin/herdr-old ~/.local/bin/herdr
 cp ~/.config/herdr/session.json.before-update ~/.config/herdr/session.json
 herdr
 ```
 
-そのあと手順5で Muse の会話を開き直す。入れ直した integration も、戻した版で `herdr integration install` をやり直す
+入れ直した integration も、戻した版で `herdr integration install` をやり直す
 （新しい integration と古い版の組み合わせは試していない）。
 
 ## 3. 控えが無いまま再起動したとき

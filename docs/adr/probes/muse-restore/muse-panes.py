@@ -12,13 +12,22 @@ def herdr(*args):
     return json.loads(p.stdout)["result"] if p.stdout.strip() else {}
 
 
+def holds(pid, lock):
+    """pid のプロセスが lock を開いているか。Muse は会話を開いている間、ロックを開いたままにする。
+    強制終了で残ったロックの pid は別のプロセスが使っていることがあるので、pid の有無だけでは決めない"""
+    try:
+        return any(os.path.samefile(fd, lock) for fd in pathlib.Path("/proc/%d/fd" % pid).iterdir() if fd.exists())
+    except OSError:  # 終了した、または他人のプロセス
+        return False
+
+
 def locks():
     """pid -> その pid が開いている会話の ID の一覧"""
     root = pathlib.Path(os.environ.get("XDG_DATA_HOME") or pathlib.Path.home() / ".local/share")
     found = {}
     for f in root.glob("muse/sessions/*/*/*/*/.session.lock"):
         for word in f.read_text().split():
-            if word.startswith("pid="):
+            if word.startswith("pid=") and holds(int(word[4:]), f):
                 found.setdefault(int(word[4:]), []).append(f.parent.name)
     return found
 
@@ -45,7 +54,7 @@ def save(path):
 
 
 def restore(path, send):
-    live = {i for pid, ids in locks().items() if os.path.exists("/proc/%d" % pid) for i in ids}
+    live = {i for ids in locks().values() for i in ids}
     panes = {p["pane_id"]: p for p in herdr("pane", "list")["panes"]}
     for r in json.load(open(path)):
         pane, why = panes.get(r["pane_id"]), None
