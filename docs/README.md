@@ -49,6 +49,8 @@
 | `ocw-meter` のイベントスキーマを調べる | [reference/DOC-2608021229-c_ocw-meterイベントスキーマ.md](reference/DOC-2608021229-c_ocw-meterイベントスキーマ.md) | 全 event_type・全フィールド・費用計算式の一次情報源 |
 | iPhone から Herdr の会話を承認する環境の導入・停止・失くしたときの手順を知る | [reference/DOC-2612141353_iphone-access-setup.md](reference/DOC-2612141353_iphone-access-setup.md) | Tailscale・WSL の `sshd`・Heeler の手順 |
 | iPhone からの経路を SSH と Heeler にする理由と試験の結果（未確定）を知る | [adr/DOC-2612141353-a_iphone-ssh-route.md](adr/DOC-2612141353-a_iphone-ssh-route.md) | 届く範囲・引き受けるリスク・未確認の範囲 |
+| Herdr を更新する手順と、Muse の会話を開き直す手順を知る | [reference/DOC-2612220955_herdr更新とMuseの会話の復帰手順.md](reference/DOC-2612220955_herdr更新とMuseの会話の復帰手順.md) | 控え・更新・開き直し・元の版への戻し方 |
+| 再起動のあとの Muse の会話の復帰を Herdr に任せる理由と試験の結果を知る | [adr/DOC-2612220956_muse-restore-after-reboot.md](adr/DOC-2612220956_muse-restore-after-reboot.md) | 必要な Herdr の版・戻らない場合・却下した案 |
 | LLM費用のベースラインを測る手順を知る | [reference/DOC-2608021229-b_LLM費用観測ベースライン計測手順.md](reference/DOC-2608021229-b_LLM費用観測ベースライン計測手順.md) | 実PR 5〜10本での計測手順 |
 | Claude の使用量を実ログから測る手順と、どこを削れるかの調査結果を知る | [reference/DOC-2610130216_使用量の測り方と削りどころの調査結果.md](reference/DOC-2610130216_使用量の測り方と削りどころの調査結果.md) | 集計スクリプト（`docs/adr/probes/usage-diet/`）の使い方・役割別の費用・キャッシュ切れ・文脈の太り方・compact の試算と、効かないとわかった案、施策の前後比較（2026-10-21 の再測定） |
 | 実装の孫の文脈が何で膨らむか（ツール結果の内訳・出力トークンの寄与）と、大きい出力の作法の根拠・置き場を知る | [reference/DOC-2610142335_実装の孫の文脈の内訳調査.md](reference/DOC-2610142335_実装の孫の文脈の内訳調査.md) | 集計スクリプト（`docs/adr/probes/context-bloat/` の `tools.py` / `share.py`）・Bash の先頭語別とサイズ別の分布・作法の中身と置き場・入れなかった場所 |
@@ -133,6 +135,7 @@
 | DOC-2612140118 | [permission-rules-to-hooks.md](adr/DOC-2612140118_permission-rules-to-hooks.md) | 配布する `permissions.ask` / `deny` を無くし、`main`/`master` への `git push` の判定を `git-guard.sh` に（Claude は `ask`、Grok は `deny`）、秘密ファイルの保護を `secret-guard.sh`（`deny`）に移す決定。`allow` を傘のマージの手順の形に限る理由、却下案、弱くなる点。DOC-2609121719 と DOC-2610310315 の一部を置き換える |
 | DOC-2612171738 | [muse-personal-instructions.md](adr/DOC-2612171738_muse-personal-instructions.md) | Muse Code にも人格のパーソナライズを、`claude/CLAUDE.md` に `CLAUDE.machine.md` を埋め込んだ生成物（`~/.config/muse/AGENTS.md` からの symlink）で届ける決定。Muse 1.5.0 で確かめた読み込みの挙動（置き換え・`@` 非展開・追加の置き場なし）、Codex と同じ方式にした理由、却下案。DOC-2612130308 §3.3 を置き換える |
 | DOC-2612141353-a | [iphone-ssh-route.md](adr/DOC-2612141353-a_iphone-ssh-route.md) | iPhone からの承認と状況確認を Tailscale 経由の SSH と Heeler で行う決定の案（未確定） |
+| DOC-2612220956 | [muse-restore-after-reboot.md](adr/DOC-2612220956_muse-restore-after-reboot.md) | 再起動のあとの Muse の会話の復帰を Herdr 0.9.2 以降に任せ、dotfiles では作らない決定 |
 
 ### planning/ — ロードマップ・計画
 
@@ -167,6 +170,7 @@
 | DOC-2608040805 | [配布実体運用ガイド.md](reference/DOC-2608040805_配布実体運用ガイド.md) | 世代ディレクトリ + `current` 配布方式の日常運用手順。canonical prefix のディレクトリ構造・manifest の全フィールド・世代確認・ロールバック・dev モードの出入り・リンク切れ対処・旧方式からの移行手順 |
 | DOC-2610110507 | [repo-baseline旧形からの移行手順.md](reference/DOC-2610110507_repo-baseline旧形からの移行手順.md) | 旧形（`_commit` 無し・`_src_path` 伏せ）で撒いたリポジトリを `copier update` できる形へ移す手順書。橋渡しのコミット経由の共通手順、3リポごとの撒いた版（V）と根拠・`language` の答え方・衝突しやすいファイル・namecheck・移行の時期、複製での模擬の結果、持ち主の判断を仰ぐ点 |
 | DOC-2612141353 | [iphone-access-setup.md](reference/DOC-2612141353_iphone-access-setup.md) | iPhone からの操作の導入・停止・取り外し・端末を失くしたときの手順 |
+| DOC-2612220955 | [herdr更新とMuseの会話の復帰手順.md](reference/DOC-2612220955_herdr更新とMuseの会話の復帰手順.md) | Herdr の更新と、Muse の会話の控え・開き直しの手順 |
 
 ## 新規ファイル追加時のルール
 

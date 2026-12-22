@@ -56,7 +56,8 @@ class RebootctlTest(unittest.TestCase):
             f"""echo "herdr $*" >> {self.calls}
 case "$1 $2" in
   "status server")
-    [ -e {self.tmp}/running ] && echo "status: running" ;;
+    [ -e {self.tmp}/running ] && echo "status: running"
+    [ -e {self.tmp}/version ] && echo "version: $(cat {self.tmp}/version)" ;;
   "workspace list")
     if [ -e {self.tmp}/no-workspaces ]; then echo '{{"workspaces":[]}}'
     elif [ -e {self.tmp}/control ]; then echo '{{"workspaces":[{{"workspace_id":"w1"}},{{"workspace_id":"w2","label":"管制"}}]}}'
@@ -512,6 +513,16 @@ exit 0
         data = json.loads(r.stdout)
         self.assertFalse(data["windows_readable"])
         self.assertIsNone(data["au_options"])
+
+    def test_status_warns_when_running_herdr_cannot_restore_muse(self) -> None:
+        # 警告が出ないと、古いサーバのまま Muse が戻らないことに次の再起動まで気づけない
+        (self.tmp / "running").touch()
+        for version, warned in (("0.9.1", True), ("0.9.2", False), ("0.10.0", False), ("1.0.0", False), ("", False)):
+            with self.subTest(version=version):
+                (self.tmp / "version").write_text(version)
+                r = self.run_ctl("status")
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual("Muse の会話は自動で戻りません" in r.stdout, warned, r.stdout)
 
     def test_status_reports_nas_checks_separately(self) -> None:
         # 確認先が未設定: 飛ばしたと出す（落ちない）
